@@ -35,7 +35,8 @@ describe('hosted UI contract (#153)', () => {
     expect(vite).toMatch(/outDir:\s*['"]dist['"]/);
   });
 
-  it('CI builds ui/dist and deploys Pages without publishing npm', () => {
+  it('CI builds ui/dist, typechecks src + ui, and deploys Pages without publishing npm', () => {
+    expect(ci).toContain('npm run typecheck');
     expect(ci).toContain('npm run ui:build');
     expect(ci).toContain('ui/dist');
     expect(ci).toContain('actions/upload-pages-artifact');

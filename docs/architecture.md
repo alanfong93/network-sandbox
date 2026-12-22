@@ -38,7 +38,7 @@ flowchart LR
     M[model.ts<br>SPEC section 2 types] --> F[format.ts]
     M --> J[json.ts<br>v1 sandbox envelope]
     R[reasons.ts<br>step x outcome] --> F
-    F --> C[catalogue.ts<br>25 rows]
+    F --> C[catalogue.ts<br>26 rows]
     D[defaults.ts<br>built-in profile] --> PF[profile.ts<br>v1 profile envelope]
     PF --> U[run.ts<br>one context per run]
     D --> S[stp.ts]
