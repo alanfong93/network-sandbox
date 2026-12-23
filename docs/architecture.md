@@ -169,7 +169,11 @@ ports and the matching bridge members together; it refuses to remove a cabled
 port and never silently unlinks it. The control is absent from the L3 switch:
 its routed SVI ports are a composition, not spare switch ports. The inspector
 keeps PVID and `untaggedVlans` as separate
-controls (ADR 0008); Start link is per free port (router `wan` can be first);
+controls (ADR 0008); Start link is per free port (router `wan` can be first),
+and both the Links list (`renderLinks`) and the selected device's Inspector
+(`Linked ports`) expose an `Unlink` action (`removeLink`) that removes an
+individual cable without deleting a device, freeing both ports for re-cabling
+or switch/router port-count shrink;
 router WAN VLAN is `RouterIface.vlan`, not PVID; SVI-shaped ifaces (an rt-owned
 port that is also a bridging member) render no independent VLAN control on
 either half — neither the sub-interface VLAN input nor the bridge-member

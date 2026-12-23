@@ -15,7 +15,7 @@ import {
 } from './starters';
 import { fitContent, panCamera, screenDeltaToWorld, zoomAt, type Camera } from './camera';
 import { contentSize, renderCanvas } from './canvas';
-import { renderDeviceList, renderInspector, renderTrace } from './render';
+import { renderDeviceList, renderInspector, renderLinks, renderTrace } from './render';
 import { autoPlace } from './layout';
 import { allHops, stepIndex, tokenMarks } from './replay';
 import {
@@ -51,6 +51,7 @@ import {
   portOccupied,
   moveDevice,
   removeDevice,
+  removeLink,
   type EditorState,
 } from './state';
 import { runTrace, type TraceRender } from './trace';
@@ -112,20 +113,6 @@ let aiMsgDraft: string | null = null;
 // panel (existing behaviour), but a trace from another topology is not
 // evidence about this one - Review pairs them only on a fingerprint match.
 let traceFingerprint: string | null = null;
-
-function renderLinks(state: EditorState): string {
-  if (state.topology.links.length === 0) {
-    return '<p class="hint">No links yet.</p>';
-  }
-  const items = state.topology.links
-    .map(
-      (link) =>
-        `<li>${esc(link.a.device)}:${esc(link.a.port)} &mdash; ` +
-        `${esc(link.b.device)}:${esc(link.b.port)} (${esc(link.medium)})</li>`,
-    )
-    .join('\n');
-  return `<ul class="link-list">\n${items}\n</ul>`;
-}
 
 function esc(text: string): string {
   return text
@@ -618,6 +605,11 @@ function onClick(event: MouseEvent): void {
     case 'cancel-link':
       state = cancelLink(state);
       break;
+    case 'unlink': {
+      const linkId = target.dataset.link;
+      if (linkId) state = removeLink(state, linkId);
+      break;
+    }
     case 'remove':
       if (device) state = removeDevice(state, device);
       break;

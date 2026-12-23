@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { addPreset, addFirewallRule, addResolverRecord, completeLink, initialState, removeResolverRecord, select, setHostAddress, setIspHandoff, setNatOn, setPortAcceptable, setPvid, setResolverRecord, setRouterIfaceVlan, setRouterPortCount, setUntaggedVlans, setWirelessAp, startLink } from './state';
-import { renderInspector, renderTrace } from './render';
+import { addPreset, addFirewallRule, addResolverRecord, completeLink, initialState, removeLink, removeResolverRecord, select, setHostAddress, setIspHandoff, setNatOn, setPortAcceptable, setPvid, setResolverRecord, setRouterIfaceVlan, setRouterPortCount, setUntaggedVlans, setWirelessAp, startLink } from './state';
+import { renderInspector, renderLinks, renderTrace } from './render';
 import { COLD_TRACE_NOTICE, runTrace } from './trace';
 
 function switchedState() {
@@ -938,5 +938,93 @@ describe('trace panel', () => {
     expect(html).toContain(trace.requestHops[0]!.reason);
     expect(html).not.toMatch(/\b(Success|Fail)\b/);
     expect(html).toMatch(/timers are not modelled/i);
+  });
+});
+
+describe('renderLinks & inspector unlink (#175)', () => {
+  it('renderLinks shows empty hint when there are no links', () => {
+    expect(renderLinks(initialState)).toBe('<p class="hint">No links yet.</p>');
+  });
+
+  it('renderLinks renders Unlink buttons and HTML-escapes hostile link ids', () => {
+    let state = addPreset(initialState, 'host');
+    state = addPreset(state, 'switch');
+    const [h1, sw] = state.topology.devices.map((d) => d.id);
+    state = startLink(state, h1!, '1');
+    state = completeLink(state, sw!, '1');
+    const hostileId = 'l"1<x>';
+    state = {
+      ...state,
+      topology: {
+        ...state.topology,
+        links: [{ ...state.topology.links[0]!, id: hostileId }],
+      },
+    };
+    const html = renderLinks(state);
+    expect(html).toBe(
+      `<ul class="link-list">\n` +
+        `<li>${h1}:1 &mdash; ${sw}:1 (wired) ` +
+        `<button type="button" data-action="unlink" data-link="l&quot;1&lt;x&gt;">Unlink</button></li>\n` +
+        `</ul>`,
+    );
+  });
+
+  it('renderInspector shows Linked ports with Unlink when cabled and omits it when uncabled or after removeLink', () => {
+    let state = addPreset(initialState, 'host');
+    state = addPreset(state, 'switch');
+    const [h1, sw] = state.topology.devices.map((d) => d.id);
+    // Uncabled: no linked-ports fieldset
+    expect(renderInspector(select(state, h1!))).not.toMatch(/linked-ports/);
+    expect(renderInspector(select(state, sw!))).not.toMatch(/data-action="unlink"/);
+
+    state = startLink(state, h1!, '1');
+    state = completeLink(state, sw!, '2');
+    const linkId = state.topology.links[0]!.id;
+
+    // Selected device is endpoint a (host)
+    const hostHtml = renderInspector(select(state, h1!));
+    expect(hostHtml).toContain(
+      `<fieldset class="linked-ports"><legend>Linked ports</legend>\n` +
+        `<button type="button" data-action="unlink" data-link="${linkId}">Unlink (1 &mdash; ${sw}:2)</button>\n` +
+        `</fieldset>`,
+    );
+
+    // Selected device is endpoint b (switch)
+    const swHtml = renderInspector(select(state, sw!));
+    expect(swHtml).toContain(
+      `<fieldset class="linked-ports"><legend>Linked ports</legend>\n` +
+        `<button type="button" data-action="unlink" data-link="${linkId}">Unlink (2 &mdash; ${h1}:1)</button>\n` +
+        `</fieldset>`,
+    );
+
+    // After removeLink: omitted again
+    state = removeLink(state, linkId);
+    expect(renderInspector(select(state, h1!))).not.toMatch(/linked-ports/);
+    expect(renderInspector(select(state, sw!))).not.toMatch(/linked-ports/);
+  });
+
+  it('renderInspector renders exactly one Unlink button for a self-loop link', () => {
+    let state = addPreset(initialState, 'switch');
+    const sw = state.topology.devices[0]!.id;
+    state = {
+      ...state,
+      topology: {
+        ...state.topology,
+        links: [
+          {
+            id: 'l-self',
+            a: { device: sw, port: '1' },
+            b: { device: sw, port: '2' },
+            medium: 'wired',
+          },
+        ],
+      },
+    };
+    const html = renderInspector(select(state, sw));
+    const matches = html.match(/data-action="unlink"/g) ?? [];
+    expect(matches).toHaveLength(1);
+    expect(html).toContain(
+      `<button type="button" data-action="unlink" data-link="l-self">Unlink (1 &mdash; ${sw}:2)</button>`,
+    );
   });
 });

@@ -405,6 +405,18 @@ export function cancelLink(state: EditorState): EditorState {
   return { ...state, pendingLink: null };
 }
 
+export function removeLink(state: EditorState, linkId: string): EditorState {
+  if (!state.topology.links.some((link) => link.id === linkId)) return state;
+  return {
+    ...state,
+    topology: {
+      ...state.topology,
+      links: state.topology.links.filter((link) => link.id !== linkId),
+    },
+    notice: null,
+  };
+}
+
 export function select(state: EditorState, deviceId: DeviceId): EditorState {
   return { ...state, selected: deviceId, notice: null };
 }

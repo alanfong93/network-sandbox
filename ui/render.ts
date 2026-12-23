@@ -35,6 +35,21 @@ export function renderDeviceList(state: EditorState): string {
   return `<ul class="device-list">\n${items}\n</ul>`;
 }
 
+export function renderLinks(state: EditorState): string {
+  if (state.topology.links.length === 0) {
+    return '<p class="hint">No links yet.</p>';
+  }
+  const items = state.topology.links
+    .map(
+      (link) =>
+        `<li>${esc(link.a.device)}:${esc(link.a.port)} &mdash; ` +
+        `${esc(link.b.device)}:${esc(link.b.port)} (${esc(link.medium)}) ` +
+        `<button type="button" data-action="unlink" data-link="${esc(link.id)}">Unlink</button></li>`,
+    )
+    .join('\n');
+  return `<ul class="link-list">\n${items}\n</ul>`;
+}
+
 function renderPortControls(state: EditorState, deviceId: string, portId: string): string {
   const chassis = state.topology.devices.find((d) => d.id === deviceId);
   if (!chassis) return '';
@@ -154,6 +169,23 @@ export function renderInspector(state: EditorState): string {
       parts.push(
         `<button type="button" data-action="start-link" data-device="${esc(chassis.id)}" ` +
           `data-port="${esc(portId)}">Start link (${esc(portId)})</button>`,
+      );
+    }
+    parts.push('</fieldset>');
+  }
+  const linked = state.topology.links.filter(
+    (link) => link.a.device === chassis.id || link.b.device === chassis.id,
+  );
+  if (linked.length > 0) {
+    parts.push('<fieldset class="linked-ports"><legend>Linked ports</legend>');
+    for (const link of linked) {
+      const label =
+        link.a.device === chassis.id
+          ? `${esc(link.a.port)} &mdash; ${esc(link.b.device)}:${esc(link.b.port)}`
+          : `${esc(link.b.port)} &mdash; ${esc(link.a.device)}:${esc(link.a.port)}`;
+      parts.push(
+        `<button type="button" data-action="unlink" data-link="${esc(link.id)}">` +
+          `Unlink (${label})</button>`,
       );
     }
     parts.push('</fieldset>');

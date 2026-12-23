@@ -4,10 +4,12 @@ import {
   addPreset,
   cancelLink,
   completeLink,
+  freePorts,
   initialState,
   moveDevice,
   placePreset,
   removeDevice,
+  removeLink,
   setDhcpScope,
   setIspHandoff,
   setPortAcceptable,
@@ -838,5 +840,122 @@ describe('AP SSID VLAN mapping (#152)', () => {
     expect(state.topology).toBe(before);
     state = setWirelessAp({ ...state, notice: null }, ap, 'br', { ssid: 'x' });
     expect(state.notice).toMatch(/AP wireless/i);
+  });
+});
+
+describe('removeLink (#175)', () => {
+  it('returns the exact state reference when linkId is unknown', () => {
+    let state = addPreset(initialState, 'host');
+    state = addPreset(state, 'host');
+    const [a, b] = state.topology.devices.map((d) => d.id);
+    state = startLink(state, a!, '1');
+    state = completeLink(state, b!, '1');
+    const result = removeLink(state, 'nonexistent');
+    expect(result).toBe(state);
+  });
+
+  it('removes only the named link, frees both ports for re-cabling, clears notice, and preserves siblings', () => {
+    let state = placePreset(initialState, 'switch', { x: 10, y: 20 });
+    state = placePreset(state, 'host', { x: 100, y: 20 });
+    state = placePreset(state, 'host', { x: 200, y: 20 });
+    const [sw, h1, h2] = state.topology.devices.map((d) => d.id);
+    state = startLink(state, h1!, '1');
+    state = completeLink(state, sw!, '1');
+    state = startLink(state, h2!, '1');
+    state = completeLink(state, sw!, '2');
+    const [firstLink, secondLink] = state.topology.links;
+    state = startLink(state, sw!, '3');
+    state = { ...state, notice: 'stale notice', selected: sw! };
+
+    const devicesBefore = state.topology.devices;
+    const seqBefore = state.seq;
+    const layoutBefore = state.layout;
+    const pendingBefore = state.pendingLink;
+
+    const after = removeLink(state, firstLink!.id);
+    expect(after.topology.links).toEqual([secondLink]);
+    expect(after.notice).toBeNull();
+    expect(after.topology.devices).toBe(devicesBefore);
+    expect(after.seq).toBe(seqBefore);
+    expect(after.layout).toBe(layoutBefore);
+    expect(after.selected).toBe(sw);
+    expect(after.pendingLink).toBe(pendingBefore);
+
+    expect(portOccupied(after.topology, h1!, '1')).toBe(false);
+    expect(portOccupied(after.topology, sw!, '1')).toBe(false);
+    const swChassis = after.topology.devices.find((d) => d.id === sw)!;
+    const h1Chassis = after.topology.devices.find((d) => d.id === h1)!;
+    expect(freePorts(after.topology, swChassis)).toContain('1');
+    expect(freePorts(after.topology, h1Chassis)).toContain('1');
+
+    // Re-cabling both freed ports succeeds.
+    let recabled = cancelLink(after);
+    recabled = startLink(recabled, h1!, '1');
+    recabled = completeLink(recabled, sw!, '1');
+    expect(recabled.topology.links).toHaveLength(2);
+    expect(portOccupied(recabled.topology, h1!, '1')).toBe(true);
+    expect(portOccupied(recabled.topology, sw!, '1')).toBe(true);
+  });
+
+  it('unlinking occupied higher-numbered ports lets switch and router port-count shrink succeed without deleting a device', () => {
+    // Switch 8 -> 5 after unlinking port 8
+    let swState = addPreset(initialState, 'unmanaged-switch');
+    const sw = swState.topology.devices[0]!.id;
+    swState = setSwitchPortCount(swState, sw, 8);
+    swState = addPreset(swState, 'host');
+    const h = swState.topology.devices.at(-1)!.id;
+    swState = startLink(swState, h, '1');
+    swState = completeLink(swState, sw, '8');
+    const swLinkId = swState.topology.links[0]!.id;
+    expect(setSwitchPortCount(swState, sw, 5).notice).toMatch(/unlink/i);
+
+    swState = removeLink(swState, swLinkId);
+    swState = setSwitchPortCount(swState, sw, 5);
+    expect(swState.notice).toBeNull();
+    expect(swState.topology.devices).toHaveLength(2);
+    expect(swState.topology.devices.find((d) => d.id === sw)!.ports).toHaveLength(5);
+
+    // Router LAN 4 -> 1 and WAN 2 -> 1 after unlinking
+    let rtrState = addPreset(initialState, 'router');
+    const rtr = rtrState.topology.devices[0]!.id;
+    rtrState = setRouterPortCount(rtrState, rtr, 'lan', 4);
+    rtrState = setRouterPortCount(rtrState, rtr, 'wan', 2);
+    rtrState = addPreset(rtrState, 'host');
+    const lanHost = rtrState.topology.devices.at(-1)!.id;
+    rtrState = addPreset(rtrState, 'modem');
+    const wanModem = rtrState.topology.devices.at(-1)!.id;
+    rtrState = startLink(rtrState, lanHost, '1');
+    rtrState = completeLink(rtrState, rtr, 'lan4');
+    rtrState = startLink(rtrState, wanModem, '1');
+    rtrState = completeLink(rtrState, rtr, 'wan2');
+    const [lanLink, wanLink] = rtrState.topology.links;
+
+    expect(setRouterPortCount(rtrState, rtr, 'lan', 1).notice).toMatch(/unlink/i);
+    expect(setRouterPortCount(rtrState, rtr, 'wan', 1).notice).toMatch(/unlink/i);
+
+    rtrState = removeLink(rtrState, lanLink!.id);
+    rtrState = setRouterPortCount(rtrState, rtr, 'lan', 1);
+    expect(rtrState.notice).toBeNull();
+    expect(rtrState.topology.devices.find((d) => d.id === rtr)!.ports.some((p) => p.id === 'lan4')).toBe(false);
+
+    rtrState = removeLink(rtrState, wanLink!.id);
+    rtrState = setRouterPortCount(rtrState, rtr, 'wan', 1);
+    expect(rtrState.notice).toBeNull();
+    expect(rtrState.topology.devices.find((d) => d.id === rtr)!.ports.some((p) => p.id === 'wan2')).toBe(false);
+    expect(rtrState.topology.devices).toHaveLength(3);
+  });
+
+  it('removeDevice still removes incident links (regression)', () => {
+    let state = addPreset(initialState, 'host');
+    state = addPreset(state, 'switch');
+    state = addPreset(state, 'host');
+    const [h1, sw, h2] = state.topology.devices.map((d) => d.id);
+    state = startLink(state, h1!, '1');
+    state = completeLink(state, sw!, '1');
+    state = startLink(state, h2!, '1');
+    state = completeLink(state, sw!, '2');
+    state = removeDevice(state, h1!);
+    expect(state.topology.links).toHaveLength(1);
+    expect(state.topology.links[0]?.a.device).toBe(h2);
   });
 });
