@@ -41,10 +41,10 @@ export function renderLinks(state: EditorState): string {
   }
   const items = state.topology.links
     .map(
-      (link) =>
+      (link, index) =>
         `<li>${esc(link.a.device)}:${esc(link.a.port)} &mdash; ` +
         `${esc(link.b.device)}:${esc(link.b.port)} (${esc(link.medium)}) ` +
-        `<button type="button" data-action="unlink" data-link="${esc(link.id)}">Unlink</button></li>`,
+        `<button type="button" data-action="unlink" data-link="${esc(link.id)}" data-link-index="${index}">Unlink</button></li>`,
     )
     .join('\n');
   return `<ul class="link-list">\n${items}\n</ul>`;
@@ -173,18 +173,20 @@ export function renderInspector(state: EditorState): string {
     }
     parts.push('</fieldset>');
   }
-  const linked = state.topology.links.filter(
-    (link) => link.a.device === chassis.id || link.b.device === chassis.id,
+  const linked = state.topology.links.flatMap((link, index) =>
+    link.a.device === chassis.id || link.b.device === chassis.id
+      ? [{ link, index }]
+      : [],
   );
   if (linked.length > 0) {
     parts.push('<fieldset class="linked-ports"><legend>Linked ports</legend>');
-    for (const link of linked) {
+    for (const { link, index } of linked) {
       const label =
         link.a.device === chassis.id
           ? `${esc(link.a.port)} &mdash; ${esc(link.b.device)}:${esc(link.b.port)}`
           : `${esc(link.b.port)} &mdash; ${esc(link.a.device)}:${esc(link.a.port)}`;
       parts.push(
-        `<button type="button" data-action="unlink" data-link="${esc(link.id)}">` +
+        `<button type="button" data-action="unlink" data-link="${esc(link.id)}" data-link-index="${index}">` +
           `Unlink (${label})</button>`,
       );
     }

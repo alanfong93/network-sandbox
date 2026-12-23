@@ -405,13 +405,26 @@ export function cancelLink(state: EditorState): EditorState {
   return { ...state, pendingLink: null };
 }
 
-export function removeLink(state: EditorState, linkId: string): EditorState {
-  if (!state.topology.links.some((link) => link.id === linkId)) return state;
+export function removeLink(
+  state: EditorState,
+  linkId: string,
+  index?: number,
+): EditorState {
+  const targetIndex =
+    index !== undefined
+      ? Number.isInteger(index) &&
+        index >= 0 &&
+        index < state.topology.links.length &&
+        state.topology.links[index]?.id === linkId
+        ? index
+        : -1
+      : state.topology.links.findIndex((link) => link.id === linkId);
+  if (targetIndex < 0) return state;
   return {
     ...state,
     topology: {
       ...state.topology,
-      links: state.topology.links.filter((link) => link.id !== linkId),
+      links: state.topology.links.filter((_, i) => i !== targetIndex),
     },
     notice: null,
   };

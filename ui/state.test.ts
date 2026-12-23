@@ -958,4 +958,64 @@ describe('removeLink (#175)', () => {
     expect(state.topology.links).toHaveLength(1);
     expect(state.topology.links[0]?.a.device).toBe(h2);
   });
+
+  it('scopes duplicate link ids by topology index, removes only the first match when index is omitted, and rejects mismatched indices', () => {
+    let state = addPreset(initialState, 'switch');
+    state = addPreset(state, 'host');
+    state = addPreset(state, 'host');
+    const [sw, h1, h2] = state.topology.devices.map((d) => d.id);
+    const link0 = {
+      id: 'dup',
+      a: { device: h1!, port: '1' },
+      b: { device: sw!, port: '1' },
+      medium: 'wired' as const,
+    };
+    const link1 = {
+      id: 'dup',
+      a: { device: h2!, port: '1' },
+      b: { device: sw!, port: '2' },
+      medium: 'wired' as const,
+    };
+    state = {
+      ...state,
+      topology: { ...state.topology, links: [link0, link1] },
+    };
+
+    // Index-scoped removal removes only index 1, leaving index 0 intact.
+    const removedSecond = removeLink(state, 'dup', 1);
+    expect(removedSecond.topology.links).toEqual([link0]);
+
+    // Omitted index removes only the first matching link, never all matches.
+    const removedFirst = removeLink(state, 'dup');
+    expect(removedFirst.topology.links).toEqual([link1]);
+
+    // Out-of-range, negative, NaN, and wrong-ID indices are exact identity no-ops.
+    expect(removeLink(state, 'dup', 99)).toBe(state);
+    expect(removeLink(state, 'dup', -1)).toBe(state);
+    expect(removeLink(state, 'dup', Number.NaN)).toBe(state);
+    expect(removeLink(state, 'other', 0)).toBe(state);
+  });
+
+  it('removes a link with an empty-string id cleanly', () => {
+    let state = addPreset(initialState, 'host');
+    state = addPreset(state, 'switch');
+    const [h1, sw] = state.topology.devices.map((d) => d.id);
+    state = {
+      ...state,
+      topology: {
+        ...state.topology,
+        links: [
+          {
+            id: '',
+            a: { device: h1!, port: '1' },
+            b: { device: sw!, port: '1' },
+            medium: 'wired',
+          },
+        ],
+      },
+    };
+    const after = removeLink(state, '', 0);
+    expect(after.topology.links).toEqual([]);
+    expect(after.notice).toBeNull();
+  });
 });

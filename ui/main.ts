@@ -607,7 +607,14 @@ function onClick(event: MouseEvent): void {
       break;
     case 'unlink': {
       const linkId = target.dataset.link;
-      if (linkId) state = removeLink(state, linkId);
+      if (linkId !== undefined) {
+        const rawIndex = target.dataset.linkIndex;
+        const index =
+          rawIndex !== undefined && rawIndex.trim() !== ''
+            ? Number(rawIndex)
+            : undefined;
+        state = removeLink(state, linkId, index);
+      }
       break;
     }
     case 'remove':

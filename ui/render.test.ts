@@ -964,7 +964,7 @@ describe('renderLinks & inspector unlink (#175)', () => {
     expect(html).toBe(
       `<ul class="link-list">\n` +
         `<li>${h1}:1 &mdash; ${sw}:1 (wired) ` +
-        `<button type="button" data-action="unlink" data-link="l&quot;1&lt;x&gt;">Unlink</button></li>\n` +
+        `<button type="button" data-action="unlink" data-link="l&quot;1&lt;x&gt;" data-link-index="0">Unlink</button></li>\n` +
         `</ul>`,
     );
   });
@@ -985,7 +985,7 @@ describe('renderLinks & inspector unlink (#175)', () => {
     const hostHtml = renderInspector(select(state, h1!));
     expect(hostHtml).toContain(
       `<fieldset class="linked-ports"><legend>Linked ports</legend>\n` +
-        `<button type="button" data-action="unlink" data-link="${linkId}">Unlink (1 &mdash; ${sw}:2)</button>\n` +
+        `<button type="button" data-action="unlink" data-link="${linkId}" data-link-index="0">Unlink (1 &mdash; ${sw}:2)</button>\n` +
         `</fieldset>`,
     );
 
@@ -993,7 +993,7 @@ describe('renderLinks & inspector unlink (#175)', () => {
     const swHtml = renderInspector(select(state, sw!));
     expect(swHtml).toContain(
       `<fieldset class="linked-ports"><legend>Linked ports</legend>\n` +
-        `<button type="button" data-action="unlink" data-link="${linkId}">Unlink (2 &mdash; ${h1}:1)</button>\n` +
+        `<button type="button" data-action="unlink" data-link="${linkId}" data-link-index="0">Unlink (2 &mdash; ${h1}:1)</button>\n` +
         `</fieldset>`,
     );
 
@@ -1024,7 +1024,76 @@ describe('renderLinks & inspector unlink (#175)', () => {
     const matches = html.match(/data-action="unlink"/g) ?? [];
     expect(matches).toHaveLength(1);
     expect(html).toContain(
-      `<button type="button" data-action="unlink" data-link="l-self">Unlink (1 &mdash; ${sw}:2)</button>`,
+      `<button type="button" data-action="unlink" data-link="l-self" data-link-index="0">Unlink (1 &mdash; ${sw}:2)</button>`,
+    );
+  });
+
+  it('emits original topology link indices for duplicate link ids in both renderLinks and renderInspector', () => {
+    let state = addPreset(initialState, 'switch');
+    state = addPreset(state, 'host');
+    state = addPreset(state, 'host');
+    const [sw, h1, h2] = state.topology.devices.map((d) => d.id);
+    state = {
+      ...state,
+      topology: {
+        ...state.topology,
+        links: [
+          {
+            id: 'dup',
+            a: { device: h1!, port: '1' },
+            b: { device: sw!, port: '1' },
+            medium: 'wired',
+          },
+          {
+            id: 'dup',
+            a: { device: h2!, port: '1' },
+            b: { device: sw!, port: '2' },
+            medium: 'wired',
+          },
+        ],
+      },
+    };
+
+    const linksHtml = renderLinks(state);
+    expect(linksHtml).toContain(
+      `<button type="button" data-action="unlink" data-link="dup" data-link-index="0">Unlink</button>`,
+    );
+    expect(linksHtml).toContain(
+      `<button type="button" data-action="unlink" data-link="dup" data-link-index="1">Unlink</button>`,
+    );
+
+    // For h2, link at topology.links[0] is non-incident, so its incident link
+    // must still carry its original topology index 1.
+    const h2Html = renderInspector(select(state, h2!));
+    expect(h2Html).toContain(
+      `<button type="button" data-action="unlink" data-link="dup" data-link-index="1">Unlink (1 &mdash; ${sw}:2)</button>`,
+    );
+  });
+
+  it('renders unlink buttons with empty data-link and valid data-link-index for empty-string link ids', () => {
+    let state = addPreset(initialState, 'host');
+    state = addPreset(state, 'switch');
+    const [h1, sw] = state.topology.devices.map((d) => d.id);
+    state = {
+      ...state,
+      topology: {
+        ...state.topology,
+        links: [
+          {
+            id: '',
+            a: { device: h1!, port: '1' },
+            b: { device: sw!, port: '1' },
+            medium: 'wired',
+          },
+        ],
+      },
+    };
+
+    expect(renderLinks(state)).toContain(
+      `<button type="button" data-action="unlink" data-link="" data-link-index="0">Unlink</button>`,
+    );
+    expect(renderInspector(select(state, h1!))).toContain(
+      `<button type="button" data-action="unlink" data-link="" data-link-index="0">Unlink (1 &mdash; ${sw}:1)</button>`,
     );
   });
 });
