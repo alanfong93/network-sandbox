@@ -139,7 +139,8 @@ form's untouched defaults give H1 pinging H2 as a round-trip trace;
 missing return route: ADR 0005 content), set its jack counts — a market-SKU port count on a pure
 managed or unmanaged switch, LAN count and WAN count on a router (the LAN
 jacks join one bridge, extra WANs are routed uplinks, ADR 0031) — link two
-free ports, edit in the inspector, send, read
+free ports (or click Unlink in the Links list or Inspector to remove a single
+cable and free both ports without deleting a device), edit in the inspector, send, read
 sentences, export — **Export file** writes the keep-file, credentials
 included; **Export share copy** writes the same envelope without them,
 marked `sharing: { credentials: 'stripped' }`, and importing a marked file
@@ -168,6 +169,8 @@ flowchart TD
     SE -->|no| SL[select the device]
     SL --> ST[Start link on a chosen<br>free port]
     ST --> SE
+    SL --> UL[Unlink a cable from Links list<br>or Inspector via removeLink]
+    UL --> SE
     CL --> IN[Inspector: PVID, WAN VLAN,<br>ISP check, SSID VLAN, firewall]
     IN --> SE
     SE --> SD[Send: createRunContext<br>runFlow on the topology]
