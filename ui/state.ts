@@ -540,6 +540,92 @@ export function setPortMode(
   }));
 }
 
+function hexByte(value: number): string {
+  return (value & 0xff).toString(16).padStart(2, '0');
+}
+
+function seqMac(seq: number): string {
+  const n = seq * 4;
+  return `02:${hexByte(n >>> 24)}:${hexByte(n >>> 16)}:${hexByte(n >>> 8)}:${hexByte(n)}:00`;
+}
+
+function nextFreeStpBaseMac(topology: Topology, deviceId: DeviceId): string {
+  const used = allMacsInUse(topology);
+  const match = /(\d+)$/.exec(deviceId);
+  if (match) {
+    const seq = Number(match[1]);
+    if (Number.isSafeInteger(seq) && seq > 0) {
+      const candidate = seqMac(seq);
+      if (!used.has(candidate)) return candidate;
+    }
+  }
+  for (let counter = 1; ; counter++) {
+    const candidate = `02:${hexByte(counter >>> 24)}:${hexByte(counter >>> 16)}:${hexByte(counter >>> 8)}:${hexByte(counter)}:01`;
+    if (!used.has(candidate)) return candidate;
+  }
+}
+
+function nextFreeStpId(chassis: Chassis): string {
+  if (!chassis.functions.some((fn) => fn.id === 'stp')) return 'stp';
+  for (let n = 2; ; n++) {
+    const candidate = `stp-${n}`;
+    if (!chassis.functions.some((fn) => fn.id === candidate)) return candidate;
+  }
+}
+
+/**
+ * Toggle STP on or off for a VLAN-aware bridging chassis (#181).
+ * Removing STP deletes only `kind: 'stp'` so redundant links loop and
+ * trigger catalogue row 16 (`mac-flap`); restoring STP re-adds it bound
+ * to the VLAN-aware bridge with a unique id and baseMac.
+ */
+export function setStpOn(
+  state: EditorState,
+  deviceId: DeviceId,
+  on: boolean,
+): EditorState {
+  if (typeof on !== 'boolean') return state;
+  const chassis = deviceOf(state.topology, deviceId);
+  const vlanBridge = chassis?.functions.find(
+    (fn) => fn.kind === 'bridging' && fn.vlanAware,
+  );
+  if (!chassis || !vlanBridge || vlanBridge.kind !== 'bridging') {
+    return { ...state, notice: 'STP needs a VLAN-aware bridging function' };
+  }
+  const hasStp = chassis.functions.some((fn) => fn.kind === 'stp');
+  if (on === hasStp) {
+    return state.notice === null ? state : { ...state, notice: null };
+  }
+  if (!on) {
+    return {
+      ...withChassis(state, deviceId, (box) => ({
+        ...box,
+        functions: box.functions.filter((fn) => fn.kind !== 'stp'),
+      })),
+      notice: null,
+    };
+  }
+  const fnId = nextFreeStpId(chassis);
+  const baseMac = nextFreeStpBaseMac(state.topology, deviceId);
+  return {
+    ...withChassis(state, deviceId, (box) => ({
+      ...box,
+      functions: [
+        ...box.functions,
+        {
+          kind: 'stp',
+          id: fnId,
+          bridge: vlanBridge.id,
+          priority: defaults.stp.priority,
+          baseMac,
+          state: new Map(),
+        },
+      ],
+    })),
+    notice: null,
+  };
+}
+
 /**
  * STP bridge priority lives on the stp function, not the chassis or the
  * port. A chassis with no stp function stays bare (#67) - the setter is a
@@ -903,12 +989,12 @@ export function routerPortNumber(id: string, stem: 'lan' | 'wan'): number | unde
 function allMacsInUse(topology: Topology): Set<string> {
   const used = new Set<string>();
   for (const device of topology.devices) {
-    if (device.mac !== undefined) used.add(device.mac);
+    if (device.mac !== undefined) used.add(device.mac.toLowerCase());
     for (const fn of device.functions) {
       if (fn.kind === 'routing') {
-        for (const iface of fn.ifaces) used.add(iface.mac);
+        for (const iface of fn.ifaces) used.add(iface.mac.toLowerCase());
       }
-      if (fn.kind === 'stp') used.add(fn.baseMac);
+      if (fn.kind === 'stp') used.add(fn.baseMac.toLowerCase());
     }
   }
   return used;
@@ -926,7 +1012,7 @@ function nextFreeIfaceMac(topology: Topology, seed: string): string {
   if (parts.length !== 6) parts.splice(0, parts.length, ...'02:00:00:00:00:00'.split(':'));
   for (let last = 1; last <= 255; last++) {
     const candidate = [...parts.slice(0, 5), last.toString(16).padStart(2, '0')].join(':');
-    if (!used.has(candidate)) return candidate;
+    if (!used.has(candidate.toLowerCase())) return candidate;
   }
   return seed;
 }

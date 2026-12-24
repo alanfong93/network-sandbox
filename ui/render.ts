@@ -296,16 +296,25 @@ export function renderInspector(state: EditorState): string {
         `</fieldset>`,
     );
   }
-  // STP priority renders only for a chassis that HAS an stp function -
-  // function presence, not preset id (#69). An unmanaged switch has no stp
-  // function and stays bare (#67).
-  const stp = chassis.functions.find((fn) => fn.kind === 'stp');
-  if (stp && stp.kind === 'stp') {
+  // STP toggle renders only for a chassis that HAS a VLAN-aware bridging
+  // function — capability presence, never preset id (#181). STP priority
+  // renders alongside it only while an stp function is present (#69). An
+  // unmanaged switch has no VLAN-aware bridge and stays bare (#67).
+  const vlanBridge = chassis.functions.find(
+    (fn) => fn.kind === 'bridging' && fn.vlanAware,
+  );
+  if (vlanBridge && vlanBridge.kind === 'bridging') {
+    const stp = chassis.functions.find((fn) => fn.kind === 'stp');
     parts.push(
-      `<label>STP priority ` +
-        `<input type="number" step="4096" min="0" max="61440" data-action="stp-priority" ` +
-        `value="${stp.priority}"></label>`,
+      `<label>STP <input type="checkbox" data-action="stp-on"${stp ? ' checked' : ''}></label>`,
     );
+    if (stp && stp.kind === 'stp') {
+      parts.push(
+        `<label>STP priority ` +
+          `<input type="number" step="4096" min="0" max="61440" data-action="stp-priority" ` +
+          `value="${stp.priority}"></label>`,
+      );
+    }
   }
   // One note per VLAN-blind bridge, not per port or per chassis: each
   // bridge states its own member count - the broadcast domain it actually

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addPreset, completeLink, initialState, setHostAddress, setLinkUp, setPortMode, setPvid, setRouterIfaceVlan, setRouterPortCount, setTaggedVlans, setUntaggedVlans, startLink } from './state';
+import { addPreset, completeLink, initialState, setHostAddress, setLinkUp, setPortMode, setPvid, setRouterIfaceVlan, setRouterPortCount, setStpOn, setTaggedVlans, setUntaggedVlans, startLink } from './state';
 import { COLD_TRACE_NOTICE, NO_TIMERS_NOTICE, runTrace } from './trace';
 
 function twoHostsOnASwitch() {
@@ -394,5 +394,42 @@ describe('Link.up failover and row 25 (#178)', () => {
         (hop) => hop.device === rtr && hop.outPort === 'wan',
       ),
     ).toBe(false);
+  });
+});
+
+describe('STP toggle and catalogue row 16 (#181)', () => {
+  it('unchecking STP on two redundantly linked managed switches triggers catalogue row 16 (mac-flap) and re-checking restores loop blocking (#181)', () => {
+    let state = initialState;
+    state = addPreset(state, 'host');
+    state = addPreset(state, 'switch');
+    state = addPreset(state, 'switch');
+    state = addPreset(state, 'host');
+    const [h1, sw1, sw2, h2] = state.topology.devices.map((d) => d.id);
+    const h2Ip = state.topology.devices[3]!.ip!;
+
+    // Two parallel links on VLAN 1 between sw1 and sw2 (ports 1 and 2)
+    state = startLink(state, sw1!, '1');
+    state = completeLink(state, sw2!, '1');
+    state = startLink(state, sw1!, '2');
+    state = completeLink(state, sw2!, '2');
+    // Hosts on port 3 of each switch
+    state = startLink(state, h1!, '1');
+    state = completeLink(state, sw1!, '3');
+    state = startLink(state, sw2!, '3');
+    state = completeLink(state, h2!, '1');
+
+    // STP off on both switches -> catalogue row 16 (mac-flap)
+    const stpOff = setStpOn(setStpOn(state, sw1!, false), sw2!, false);
+    const flapTrace = runTrace(stpOff.topology, { from: h1!, dstIp: h2Ip });
+    expect(flapTrace.observationCodes).toContain('mac-flap');
+    expect(flapTrace.flowNotes.join('\n')).toMatch(
+      /seen on port .* and port .* within one step — MAC table is flapping/,
+    );
+
+    // STP back on -> loop blocked, round-trip succeeds cleanly
+    const stpOn = setStpOn(setStpOn(stpOff, sw1!, true), sw2!, true);
+    const cleanTrace = runTrace(stpOn.topology, { from: h1!, dstIp: h2Ip });
+    expect(cleanTrace.observationCodes).not.toContain('mac-flap');
+    expect(cleanTrace.outcome).toBe('round-trip');
   });
 });

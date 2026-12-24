@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { DeviceId } from '../src/index';
+import { defaults, type DeviceId } from '../src/index';
 import {
   addPreset,
   cancelLink,
@@ -18,6 +18,7 @@ import {
   setPvid,
   setRouterIfaceVlan,
   setRouterPortCount,
+  setStpOn,
   setStpPriority,
   setSwitchPortCount,
   setUntaggedVlans,
@@ -1142,5 +1143,182 @@ describe('setLinkUp (#178)', () => {
     expect(emptyDown.topology.links[0]?.up).toBe(false);
     const emptyUp = setLinkUp(emptyDown, '', true, 0);
     expect('up' in emptyUp.topology.links[0]!).toBe(false);
+  });
+});
+
+describe('setStpOn (#181)', () => {
+  it('newly placed switch and l3-switch still carry stp; unmanaged-switch and host are refused without mutation', () => {
+    let state = initialState;
+    state = addPreset(state, 'switch');
+    state = addPreset(state, 'l3-switch');
+    state = addPreset(state, 'unmanaged-switch');
+    state = addPreset(state, 'host');
+    const [sw, l3, unm, host] = state.topology.devices;
+
+    expect(sw!.functions.some((fn) => fn.kind === 'stp')).toBe(true);
+    expect(l3!.functions.some((fn) => fn.kind === 'stp')).toBe(true);
+    expect(unm!.functions.some((fn) => fn.kind === 'stp')).toBe(false);
+    expect(host!.functions.some((fn) => fn.kind === 'stp')).toBe(false);
+
+    const unmBefore = unm!.functions;
+    const unmRes = setStpOn(state, unm!.id, true);
+    expect(unmRes.notice).toBe('STP needs a VLAN-aware bridging function');
+    expect(unmRes.topology.devices.find((d) => d.id === unm!.id)!.functions).toBe(unmBefore);
+
+    const hostBefore = host!.functions;
+    const hostRes = setStpOn(state, host!.id, true);
+    expect(hostRes.notice).toBe('STP needs a VLAN-aware bridging function');
+    expect(hostRes.topology.devices.find((d) => d.id === host!.id)!.functions).toBe(hostBefore);
+
+    const missingRes = setStpOn(state, 'no-such-device', true);
+    expect(missingRes.notice).toBe('STP needs a VLAN-aware bridging function');
+
+    // Non-boolean runtime guard returns exact state identity
+    expect(setStpOn(state, sw!.id, 'yes' as unknown as boolean)).toBe(state);
+  });
+
+  it('is idempotent for same-state calls, returning exact identity when notice is null and clearing non-null notice', () => {
+    let state = addPreset(initialState, 'switch');
+    const sw = state.topology.devices[0]!.id;
+
+    expect(state.notice).toBeNull();
+    expect(setStpOn(state, sw, true)).toBe(state);
+
+    const withNotice: EditorState = { ...state, notice: 'stale notice' };
+    const clearedOn = setStpOn(withNotice, sw, true);
+    expect(clearedOn).not.toBe(withNotice);
+    expect(clearedOn.notice).toBeNull();
+    expect(clearedOn.topology).toBe(withNotice.topology);
+
+    const offState = setStpOn(state, sw, false);
+    expect(offState.notice).toBeNull();
+    expect(setStpOn(offState, sw, false)).toBe(offState);
+
+    const offWithNotice: EditorState = { ...offState, notice: 'stale notice' };
+    const clearedOff = setStpOn(offWithNotice, sw, false);
+    expect(clearedOff).not.toBe(offWithNotice);
+    expect(clearedOff.notice).toBeNull();
+    expect(clearedOff.topology).toBe(offWithNotice.topology);
+  });
+
+  it('turning STP off removes only stp while preserving bridging, routing, port members, selected, layout, and seq', () => {
+    let state = placePreset(initialState, 'l3-switch', { x: 40, y: 80 });
+    const l3 = state.topology.devices[0]!.id;
+    const before = state.topology.devices[0]!;
+    const bridgeBefore = before.functions.find((fn) => fn.kind === 'bridging');
+    const routingBefore = before.functions.find((fn) => fn.kind === 'routing');
+    const seqBefore = state.seq;
+    const layoutBefore = state.layout;
+    const selectedBefore = state.selected;
+
+    const offState = setStpOn({ ...state, notice: 'old' }, l3, false);
+    const after = offState.topology.devices[0]!;
+    expect(after.functions.some((fn) => fn.kind === 'stp')).toBe(false);
+    expect(after.functions.find((fn) => fn.kind === 'bridging')).toBe(bridgeBefore);
+    expect(after.functions.find((fn) => fn.kind === 'routing')).toBe(routingBefore);
+    expect(offState.selected).toBe(selectedBefore);
+    expect(offState.layout).toBe(layoutBefore);
+    expect(offState.seq).toBe(seqBefore);
+    expect(offState.notice).toBeNull();
+  });
+
+  it('turning STP back on restores stp with exact original baseMac, avoids fn.id and case-insensitive baseMac collisions', () => {
+    let state = addPreset(initialState, 'switch');
+    const sw = state.topology.devices[0]!.id;
+    const origStp = state.topology.devices[0]!.functions.find((fn) => fn.kind === 'stp');
+    expect(origStp?.kind).toBe('stp');
+    const origBaseMac = origStp?.kind === 'stp' ? origStp.baseMac : '';
+
+    // Off -> on restores original baseMac, bridge id, and default priority
+    const offState = setStpOn(state, sw, false);
+    const onState = setStpOn(offState, sw, true);
+    const restoredStp = onState.topology.devices[0]!.functions.find((fn) => fn.kind === 'stp');
+    expect(restoredStp?.kind).toBe('stp');
+    if (restoredStp?.kind === 'stp') {
+      expect(restoredStp.id).toBe('stp');
+      expect(restoredStp.bridge).toBe('br');
+      expect(restoredStp.priority).toBe(defaults.stp.priority);
+      expect(restoredStp.baseMac).toBe(origBaseMac);
+    }
+
+    // fn.id collision: imported bridge already uses id 'stp' -> picks 'stp-2'
+    const renamedBridgeState: EditorState = {
+      ...offState,
+      topology: {
+        ...offState.topology,
+        devices: offState.topology.devices.map((d) =>
+          d.id === sw
+            ? {
+                ...d,
+                ports: d.ports.map((p) => ({ ...p, ownedBy: 'stp' })),
+                functions: d.functions.map((fn) =>
+                  fn.kind === 'bridging' ? { ...fn, id: 'stp' } : fn,
+                ),
+              }
+            : d,
+        ),
+      },
+    };
+    const idCollisionOn = setStpOn(renamedBridgeState, sw, true);
+    const stp2 = idCollisionOn.topology.devices[0]!.functions.find((fn) => fn.kind === 'stp');
+    expect(stp2?.kind).toBe('stp');
+    if (stp2?.kind === 'stp') {
+      expect(stp2.id).toBe('stp-2');
+      expect(stp2.bridge).toBe('stp');
+    }
+
+    // Case-insensitive baseMac collision across device.mac, iface.mac, and uppercase imported stp.baseMac
+    let colState = addPreset(initialState, 'switch'); // switch-1 -> orig baseMac 02:00:00:00:04:00
+    colState = addPreset(colState, 'switch'); // switch-2
+    colState = addPreset(colState, 'host'); // host-3
+    colState = addPreset(colState, 'router'); // router-4
+    const [sw1Id, sw2Id, h3Id, r4Id] = colState.topology.devices.map((d) => d.id);
+    colState = setStpOn(colState, sw1Id!, false);
+    // Occupy switch-1's original MAC (uppercase) on sw2's stp.baseMac,
+    // counter=1 fallback (02:00:00:00:01:01 uppercase) on host-3 device.mac,
+    // counter=2 fallback (02:00:00:00:02:01 uppercase) on router-4 iface.mac.
+    colState = {
+      ...colState,
+      topology: {
+        ...colState.topology,
+        devices: colState.topology.devices.map((d) => {
+          if (d.id === sw2Id) {
+            return {
+              ...d,
+              functions: d.functions.map((fn) =>
+                fn.kind === 'stp' ? { ...fn, baseMac: '02:00:00:00:04:00'.toUpperCase() } : fn,
+              ),
+            };
+          }
+          if (d.id === h3Id) {
+            return { ...d, mac: '02:00:00:00:01:01'.toUpperCase() };
+          }
+          if (d.id === r4Id) {
+            return {
+              ...d,
+              functions: d.functions.map((fn) =>
+                fn.kind === 'routing'
+                  ? {
+                      ...fn,
+                      ifaces: fn.ifaces.map((iface, idx) =>
+                        idx === 0 ? { ...iface, mac: '02:00:00:00:02:01'.toUpperCase() } : iface,
+                      ),
+                    }
+                  : fn,
+              ),
+            };
+          }
+          return d;
+        }),
+      },
+    };
+    const resolved = setStpOn(colState, sw1Id!, true);
+    const resolvedStp = resolved.topology.devices
+      .find((d) => d.id === sw1Id)!
+      .functions.find((fn) => fn.kind === 'stp');
+    expect(resolvedStp?.kind).toBe('stp');
+    if (resolvedStp?.kind === 'stp') {
+      expect(resolvedStp.baseMac).toBe('02:00:00:00:03:01');
+    }
   });
 });

@@ -40,6 +40,7 @@ import {
   setResolverRecord,
   setRouterIfaceVlan,
   setRouterPortCount,
+  setStpOn,
   setStpPriority,
   setSwitchPortCount,
   setTaggedVlans,
@@ -797,6 +798,9 @@ function onChange(event: Event): void {
       state = setRouterPortCount(state, device, 'wan', Number(raw));
       break;
     }
+    case 'stp-on':
+      state = setStpOn(state, device, (input as HTMLInputElement).checked);
+      break;
     case 'stp-priority': {
       // A cleared number input reports '' and Number('') is 0 - without
       // this guard, blanking the field would silently commit priority 0,
