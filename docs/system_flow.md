@@ -140,7 +140,9 @@ missing return route: ADR 0005 content), set its jack counts — a market-SKU po
 managed or unmanaged switch, LAN count and WAN count on a router (the LAN
 jacks join one bridge, extra WANs are routed uplinks, ADR 0031) — link two
 free ports (or click Unlink in the Links list or Inspector to remove a single
-cable and free both ports without deleting a device), edit in the inspector, send, read
+cable and free both ports without deleting a device, or click Set down / Set up
+via `setLinkUp` to toggle `Link.up` for failover runs and mark down cables
+dashed with a `down` label on the SVG canvas), edit in the inspector, send, read
 sentences, export — **Export file** writes the keep-file, credentials
 included; **Export share copy** writes the same envelope without them,
 marked `sharing: { credentials: 'stripped' }`, and importing a marked file
@@ -171,6 +173,8 @@ flowchart TD
     ST --> SE
     SL --> UL[Unlink a cable from Links list<br>or Inspector via removeLink]
     UL --> SE
+    SL --> LU[Set down or Set up a link via setLinkUp<br>marks cable down on canvas]
+    LU --> SE
     CL --> IN[Inspector: PVID, WAN VLAN,<br>ISP check, SSID VLAN, firewall]
     IN --> SE
     SE --> SD[Send: createRunContext<br>runFlow on the topology]

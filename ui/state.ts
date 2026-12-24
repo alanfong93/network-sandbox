@@ -405,26 +405,64 @@ export function cancelLink(state: EditorState): EditorState {
   return { ...state, pendingLink: null };
 }
 
+function resolveLinkIndex(
+  links: readonly Link[],
+  linkId: string,
+  index?: number,
+): number {
+  if (index !== undefined) {
+    return Number.isInteger(index) &&
+      index >= 0 &&
+      index < links.length &&
+      links[index]?.id === linkId
+      ? index
+      : -1;
+  }
+  return links.findIndex((link) => link.id === linkId);
+}
+
 export function removeLink(
   state: EditorState,
   linkId: string,
   index?: number,
 ): EditorState {
-  const targetIndex =
-    index !== undefined
-      ? Number.isInteger(index) &&
-        index >= 0 &&
-        index < state.topology.links.length &&
-        state.topology.links[index]?.id === linkId
-        ? index
-        : -1
-      : state.topology.links.findIndex((link) => link.id === linkId);
+  const targetIndex = resolveLinkIndex(state.topology.links, linkId, index);
   if (targetIndex < 0) return state;
   return {
     ...state,
     topology: {
       ...state.topology,
       links: state.topology.links.filter((_, i) => i !== targetIndex),
+    },
+    notice: null,
+  };
+}
+
+export function setLinkUp(
+  state: EditorState,
+  linkId: string,
+  up: boolean,
+  index?: number,
+): EditorState {
+  if (typeof up !== 'boolean') return state;
+  const targetIndex = resolveLinkIndex(state.topology.links, linkId, index);
+  if (targetIndex < 0) return state;
+  const target = state.topology.links[targetIndex]!;
+  if ((target.up !== false) === up) return state;
+  let updated: Link;
+  if (!up) {
+    updated = { ...target, up: false };
+  } else {
+    const { up: _omitted, ...rest } = target;
+    updated = rest;
+  }
+  return {
+    ...state,
+    topology: {
+      ...state.topology,
+      links: state.topology.links.map((link, i) =>
+        i === targetIndex ? updated : link,
+      ),
     },
     notice: null,
   };

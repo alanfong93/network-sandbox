@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addPreset, addFirewallRule, addResolverRecord, completeLink, initialState, removeLink, removeResolverRecord, select, setHostAddress, setIspHandoff, setNatOn, setPortAcceptable, setPvid, setResolverRecord, setRouterIfaceVlan, setRouterPortCount, setUntaggedVlans, setWirelessAp, startLink } from './state';
+import { addPreset, addFirewallRule, addResolverRecord, completeLink, initialState, removeLink, removeResolverRecord, select, setHostAddress, setIspHandoff, setLinkUp, setNatOn, setPortAcceptable, setPvid, setResolverRecord, setRouterIfaceVlan, setRouterPortCount, setUntaggedVlans, setWirelessAp, startLink } from './state';
 import { renderInspector, renderLinks, renderTrace } from './render';
 import { COLD_TRACE_NOTICE, runTrace } from './trace';
 
@@ -964,6 +964,7 @@ describe('renderLinks & inspector unlink (#175)', () => {
     expect(html).toBe(
       `<ul class="link-list">\n` +
         `<li>${h1}:1 &mdash; ${sw}:1 (wired) ` +
+        `<button type="button" data-action="set-link-up" data-link="l&quot;1&lt;x&gt;" data-link-index="0" data-link-up="false">Set down</button> ` +
         `<button type="button" data-action="unlink" data-link="l&quot;1&lt;x&gt;" data-link-index="0">Unlink</button></li>\n` +
         `</ul>`,
     );
@@ -985,6 +986,7 @@ describe('renderLinks & inspector unlink (#175)', () => {
     const hostHtml = renderInspector(select(state, h1!));
     expect(hostHtml).toContain(
       `<fieldset class="linked-ports"><legend>Linked ports</legend>\n` +
+        `<button type="button" data-action="set-link-up" data-link="${linkId}" data-link-index="0" data-link-up="false">Set down (1 &mdash; ${sw}:2)</button>\n` +
         `<button type="button" data-action="unlink" data-link="${linkId}" data-link-index="0">Unlink (1 &mdash; ${sw}:2)</button>\n` +
         `</fieldset>`,
     );
@@ -993,6 +995,7 @@ describe('renderLinks & inspector unlink (#175)', () => {
     const swHtml = renderInspector(select(state, sw!));
     expect(swHtml).toContain(
       `<fieldset class="linked-ports"><legend>Linked ports</legend>\n` +
+        `<button type="button" data-action="set-link-up" data-link="${linkId}" data-link-index="0" data-link-up="false">Set down (2 &mdash; ${h1}:1)</button>\n` +
         `<button type="button" data-action="unlink" data-link="${linkId}" data-link-index="0">Unlink (2 &mdash; ${h1}:1)</button>\n` +
         `</fieldset>`,
     );
@@ -1094,6 +1097,101 @@ describe('renderLinks & inspector unlink (#175)', () => {
     );
     expect(renderInspector(select(state, h1!))).toContain(
       `<button type="button" data-action="unlink" data-link="" data-link-index="0">Unlink (1 &mdash; ${sw}:1)</button>`,
+    );
+  });
+});
+
+describe('renderLinks & inspector set-link-up (#178)', () => {
+  const forbidden = /\b(offline|wan down|interface down|failover state)\b/i;
+
+  it('toggles Set down -> Set up and (medium, down) in renderLinks and renderInspector', () => {
+    let state = addPreset(initialState, 'host');
+    state = addPreset(state, 'switch');
+    const [h1, sw] = state.topology.devices.map((d) => d.id);
+    state = startLink(state, h1!, '1');
+    state = completeLink(state, sw!, '2');
+    const linkId = state.topology.links[0]!.id;
+
+    // Up state
+    const upLinks = renderLinks(state);
+    expect(upLinks).toContain(`(wired)`);
+    expect(upLinks).not.toContain(`(wired, down)`);
+    expect(upLinks).toContain(
+      `<button type="button" data-action="set-link-up" data-link="${linkId}" data-link-index="0" data-link-up="false">Set down</button>`,
+    );
+    expect(upLinks).not.toMatch(forbidden);
+
+    const upInsp = renderInspector(select(state, h1!));
+    expect(upInsp).toContain(
+      `<button type="button" data-action="set-link-up" data-link="${linkId}" data-link-index="0" data-link-up="false">Set down (1 &mdash; ${sw}:2)</button>`,
+    );
+    expect(upInsp).not.toMatch(forbidden);
+
+    // Down state
+    const downState = setLinkUp(state, linkId, false);
+    const downLinks = renderLinks(downState);
+    expect(downLinks).toContain(`(wired, down)`);
+    expect(downLinks).toContain(
+      `<button type="button" data-action="set-link-up" data-link="${linkId}" data-link-index="0" data-link-up="true">Set up</button>`,
+    );
+    expect(downLinks).not.toMatch(forbidden);
+
+    const downInsp = renderInspector(select(downState, h1!));
+    expect(downInsp).toContain(
+      `<button type="button" data-action="set-link-up" data-link="${linkId}" data-link-index="0" data-link-up="true">Set up (1 &mdash; ${sw}:2, down)</button>`,
+    );
+    expect(downInsp).not.toMatch(forbidden);
+  });
+
+  it('shows (wireless, down) for a down wireless link and escapes hostile link ids', () => {
+    let state = addPreset(initialState, 'access-point');
+    state = addPreset(state, 'host');
+    const [ap, h1] = state.topology.devices.map((d) => d.id);
+    state = startLink(state, ap!, 'wifi');
+    state = completeLink(state, h1!, '1');
+    const hostileId = 'w"1<x>';
+    state = {
+      ...state,
+      topology: {
+        ...state.topology,
+        links: [{ ...state.topology.links[0]!, id: hostileId, up: false }],
+      },
+    };
+    const html = renderLinks(state);
+    expect(html).toContain(`(wireless, down)`);
+    expect(html).toContain(
+      `<button type="button" data-action="set-link-up" data-link="w&quot;1&lt;x&gt;" data-link-index="0" data-link-up="true">Set up</button>`,
+    );
+    expect(html).not.toMatch(forbidden);
+  });
+
+  it('renders exactly one set-link-up button for a self-loop in renderInspector', () => {
+    let state = addPreset(initialState, 'switch');
+    const sw = state.topology.devices[0]!.id;
+    state = {
+      ...state,
+      topology: {
+        ...state.topology,
+        links: [
+          {
+            id: 'l-self',
+            a: { device: sw, port: '1' },
+            b: { device: sw, port: '2' },
+            medium: 'wired',
+          },
+        ],
+      },
+    };
+    const upHtml = renderInspector(select(state, sw));
+    expect(upHtml.match(/data-action="set-link-up"/g) ?? []).toHaveLength(1);
+    expect(upHtml).toContain(
+      `<button type="button" data-action="set-link-up" data-link="l-self" data-link-index="0" data-link-up="false">Set down (1 &mdash; ${sw}:2)</button>`,
+    );
+
+    const downHtml = renderInspector(select(setLinkUp(state, 'l-self', false), sw));
+    expect(downHtml.match(/data-action="set-link-up"/g) ?? []).toHaveLength(1);
+    expect(downHtml).toContain(
+      `<button type="button" data-action="set-link-up" data-link="l-self" data-link-index="0" data-link-up="true">Set up (1 &mdash; ${sw}:2, down)</button>`,
     );
   });
 });

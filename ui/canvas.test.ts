@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addPreset, completeLink, initialState, select, setRouterPortCount, startLink } from './state';
+import { addPreset, completeLink, initialState, select, setLinkUp, setRouterPortCount, startLink } from './state';
 import { autoPlace } from './layout';
 import { handlePoint, portLabel, renderCanvas } from './canvas';
 
@@ -301,5 +301,62 @@ describe('SVG canvas view (#105)', () => {
     const state = addPreset(initialState, 'host');
     const svg = renderCanvas(state);
     expect(svg).not.toMatch(/draggable|dragstart|ondrop|hop-token|data-hop/i);
+  });
+
+  it('renders a down label on down wired links and omits it when up (#178)', () => {
+    let state = initialState;
+    state = addPreset(state, 'host');
+    state = addPreset(state, 'host');
+    const [a, b] = state.topology.devices.map((d) => d.id);
+    state = startLink(state, a!, '1');
+    state = completeLink(state, b!, '1');
+    const linkId = state.topology.links[0]!.id;
+    const pA = handlePoint(state.topology, state.layout, a!, '1')!;
+    const pB = handlePoint(state.topology, state.layout, b!, '1')!;
+    const midX = (pA.x + pB.x) / 2;
+    const midY = (pA.y + pB.y) / 2;
+
+    const upSvg = renderCanvas(state);
+    expect(upSvg).not.toMatch(/class="[^"]*down/);
+    expect(upSvg).not.toContain('link-down-label');
+
+    const downState = setLinkUp(state, linkId, false);
+    const downSvg = renderCanvas(downState);
+    expect(downSvg).toMatch(new RegExp(`class="link wired down"[^>]*data-link="${linkId}"`));
+    expect(downSvg).toMatch(new RegExp(`class="link-glow wired down"[^>]*data-link="${linkId}"`));
+    expect(downSvg).toContain(
+      `<text class="link-down-label" data-link="${linkId}" x="${midX}" y="${midY + 18}" text-anchor="middle">down</text>`,
+    );
+
+    const restoredSvg = renderCanvas(setLinkUp(downState, linkId, true));
+    expect(restoredSvg).not.toMatch(/class="[^"]*down/);
+    expect(restoredSvg).not.toContain('link-down-label');
+  });
+
+  it('places down label below estimate label on down wireless links without overlapping (#178)', () => {
+    let state = initialState;
+    state = addPreset(state, 'access-point');
+    state = addPreset(state, 'host');
+    const ap = state.topology.devices.find((d) => d.id.startsWith('access-point-'))!;
+    const host = state.topology.devices.find((d) => d.id !== ap.id)!;
+    const wifiPort =
+      ap.ports.find((p) =>
+        ap.functions.some((fn) => fn.kind === 'wireless' && fn.id === p.ownedBy),
+      )?.id ?? ap.ports[0]!.id;
+    state = startLink(state, ap.id, wifiPort);
+    state = completeLink(state, host.id, '1');
+    const linkId = state.topology.links[0]!.id;
+    const pA = handlePoint(state.topology, state.layout, ap.id, wifiPort)!;
+    const pB = handlePoint(state.topology, state.layout, host.id, '1')!;
+    const midX = (pA.x + pB.x) / 2;
+    const midY = (pA.y + pB.y) / 2;
+
+    const downSvg = renderCanvas(setLinkUp(state, linkId, false));
+    expect(downSvg).toContain(
+      `<text class="assumption" x="${midX}" y="${midY + 18}" text-anchor="middle">estimate</text>`,
+    );
+    expect(downSvg).toContain(
+      `<text class="link-down-label" data-link="${linkId}" x="${midX}" y="${midY + 30}" text-anchor="middle">down</text>`,
+    );
   });
 });

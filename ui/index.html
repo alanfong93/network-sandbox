@@ -135,7 +135,9 @@
       .canvas-svg .link-glow { fill: none; stroke: #3ee0c822; stroke-width: 8; }
       .canvas-svg .link { fill: none; stroke: var(--wire); stroke-width: 2.2; stroke-linecap: round; }
       .canvas-svg .link.wireless, .canvas-svg .link-glow.wireless { stroke: var(--warn); stroke-dasharray: 7 6; }
-      .canvas-svg .link.down, .canvas-svg .link-glow.down { opacity: 0.28; }
+      .canvas-svg .link.down { stroke: var(--drop); stroke-dasharray: 4 5; opacity: 0.45; }
+      .canvas-svg .link-glow.down { opacity: 0.2; }
+      .canvas-svg .link-down-label { fill: var(--drop); font-size: 10px; }
       .canvas-svg .link.wired.live {
         stroke: #9ff5e6;
         stroke-width: 3.2;

@@ -12,6 +12,7 @@ import {
   removeLink,
   setDhcpScope,
   setIspHandoff,
+  setLinkUp,
   setPortAcceptable,
   setPortIngressFiltering,
   setPvid,
@@ -29,6 +30,7 @@ import {
   type EditorState,
 } from './state';
 import { portOccupied } from './state';
+import { exportSandbox, importSandbox } from './jsonio';
 
 function placed(
   state: EditorState,
@@ -1017,5 +1019,128 @@ describe('removeLink (#175)', () => {
     const after = removeLink(state, '', 0);
     expect(after.topology.links).toEqual([]);
     expect(after.notice).toBeNull();
+  });
+});
+
+describe('setLinkUp (#178)', () => {
+  it('returns the exact state reference for unknown linkId, bad indices, non-boolean up, and redundant same-state calls', () => {
+    let state = addPreset(initialState, 'host');
+    state = addPreset(state, 'host');
+    const [a, b] = state.topology.devices.map((d) => d.id);
+    state = startLink(state, a!, '1');
+    state = completeLink(state, b!, '1');
+    const linkId = state.topology.links[0]!.id;
+
+    expect(setLinkUp(state, 'nonexistent', false)).toBe(state);
+    expect(setLinkUp(state, linkId, false, -1)).toBe(state);
+    expect(setLinkUp(state, linkId, false, 99)).toBe(state);
+    expect(setLinkUp(state, linkId, false, Number.NaN)).toBe(state);
+    expect(setLinkUp(state, 'wrong-id', false, 0)).toBe(state);
+    expect(setLinkUp(state, linkId, 'false' as unknown as boolean)).toBe(state);
+
+    // Already up (omitted up)
+    expect(setLinkUp(state, linkId, true)).toBe(state);
+
+    // Imported explicit up: true is already up
+    const explicitUpState: EditorState = {
+      ...state,
+      topology: {
+        ...state.topology,
+        links: [{ ...state.topology.links[0]!, up: true }],
+      },
+    };
+    expect(setLinkUp(explicitUpState, linkId, true)).toBe(explicitUpState);
+
+    // Already down
+    const downState = setLinkUp(state, linkId, false);
+    expect(downState).not.toBe(state);
+    expect(setLinkUp(downState, linkId, false)).toBe(downState);
+  });
+
+  it('sets up: false on only the targeted link, clears notice, preserves siblings, and omits up when restored', () => {
+    let state = placePreset(initialState, 'switch', { x: 10, y: 20 });
+    state = placePreset(state, 'host', { x: 100, y: 20 });
+    state = placePreset(state, 'host', { x: 200, y: 20 });
+    const [sw, h1, h2] = state.topology.devices.map((d) => d.id);
+    state = startLink(state, h1!, '1');
+    state = completeLink(state, sw!, '1');
+    state = startLink(state, h2!, '1');
+    state = completeLink(state, sw!, '2');
+    const [firstLink, secondLink] = state.topology.links;
+    state = startLink(state, sw!, '3');
+    state = { ...state, notice: 'stale notice', selected: sw! };
+
+    const devicesBefore = state.topology.devices;
+    const seqBefore = state.seq;
+    const layoutBefore = state.layout;
+    const pendingBefore = state.pendingLink;
+
+    const downState = setLinkUp(state, firstLink!.id, false);
+    expect(downState.topology.links[0]?.up).toBe(false);
+    expect(downState.topology.links[1]).toBe(secondLink);
+    expect(downState.notice).toBeNull();
+    expect(downState.topology.devices).toBe(devicesBefore);
+    expect(downState.seq).toBe(seqBefore);
+    expect(downState.layout).toBe(layoutBefore);
+    expect(downState.selected).toBe(sw);
+    expect(downState.pendingLink).toBe(pendingBefore);
+
+    const downJson = exportSandbox(downState.topology, downState.layout);
+    expect(JSON.parse(downJson).topology.links[0].up).toBe(false);
+    expect(importSandbox(downJson).topology.links[0]?.up).toBe(false);
+
+    const upState = setLinkUp({ ...downState, notice: 'another notice' }, firstLink!.id, true);
+    expect('up' in upState.topology.links[0]!).toBe(false);
+    expect(upState.topology.links[0]?.up).toBeUndefined();
+    expect(upState.topology.links[1]).toBe(secondLink);
+    expect(upState.notice).toBeNull();
+
+    const upJson = exportSandbox(upState.topology, upState.layout);
+    expect('up' in JSON.parse(upJson).topology.links[0]).toBe(false);
+    expect('up' in importSandbox(upJson).topology.links[0]!).toBe(false);
+  });
+
+  it('scopes duplicate link ids by index, toggles only first match when index is omitted, and handles empty-string ids', () => {
+    let state = addPreset(initialState, 'switch');
+    state = addPreset(state, 'host');
+    state = addPreset(state, 'host');
+    const [sw, h1, h2] = state.topology.devices.map((d) => d.id);
+    const link0 = {
+      id: 'dup',
+      a: { device: h1!, port: '1' },
+      b: { device: sw!, port: '1' },
+      medium: 'wired' as const,
+    };
+    const link1 = {
+      id: 'dup',
+      a: { device: h2!, port: '1' },
+      b: { device: sw!, port: '2' },
+      medium: 'wired' as const,
+    };
+    state = {
+      ...state,
+      topology: { ...state.topology, links: [link0, link1] },
+    };
+
+    const downSecond = setLinkUp(state, 'dup', false, 1);
+    expect(downSecond.topology.links[0]?.up).toBeUndefined();
+    expect(downSecond.topology.links[1]?.up).toBe(false);
+
+    const downFirst = setLinkUp(state, 'dup', false);
+    expect(downFirst.topology.links[0]?.up).toBe(false);
+    expect(downFirst.topology.links[1]?.up).toBeUndefined();
+
+    // Empty-string link id
+    const emptyState: EditorState = {
+      ...state,
+      topology: {
+        ...state.topology,
+        links: [{ ...link0, id: '' }],
+      },
+    };
+    const emptyDown = setLinkUp(emptyState, '', false, 0);
+    expect(emptyDown.topology.links[0]?.up).toBe(false);
+    const emptyUp = setLinkUp(emptyDown, '', true, 0);
+    expect('up' in emptyUp.topology.links[0]!).toBe(false);
   });
 });

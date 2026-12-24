@@ -173,7 +173,9 @@ controls (ADR 0008); Start link is per free port (router `wan` can be first),
 and both the Links list (`renderLinks`) and the selected device's Inspector
 (`Linked ports`) expose an `Unlink` action (`removeLink`) that removes an
 individual cable without deleting a device, freeing both ports for re-cabling
-or switch/router port-count shrink;
+or switch/router port-count shrink, plus a `Set down` / `Set up` toggle
+(`setLinkUp`) that sets `Link.up = false` or omits `Link.up` when restored
+(ADR 0020, catalogue row 25);
 router WAN VLAN is `RouterIface.vlan`, not PVID; SVI-shaped ifaces (an rt-owned
 port that is also a bridging member) render no independent VLAN control on
 either half — neither the sub-interface VLAN input nor the bridge-member
@@ -202,7 +204,8 @@ capability in one note carrying its own member count - an empty bridge
 states nothing; the owning function's `vlanAware` flag decides, never the
 preset id (ADR 0007, ADR 0013). The shipped UI is the forms editor
 (#58) plus a vanilla-SVG **view and builder** of the topology (`ui/canvas.ts`):
-chassis faces (from preset/functions, not a device kind), sagged cables,
+chassis faces (from preset/functions, not a device kind), sagged cables
+(with down links styled dashed and labelled `down` on the SVG canvas),
 port handles labelled with a readable jack name - `LAN`/`WAN` and
 `LAN 2`/`WAN 2` for the router convention, the port id everywhere else,
 a pure id mapping with the real `data-port` kept for linking (#121) -
