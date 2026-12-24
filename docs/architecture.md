@@ -186,7 +186,12 @@ dhcp-server scope's vlan moves the chassis addressing VLAN with it, because
 the engine's standalone answer gates on `chassis.vlan` and a drifted scope
 could never answer; the modem inspector offers the
 ISP check as editable controls (`mode` pppoe/dhcp/static + required
-VLAN tag, cleared for a no-tag handoff); the trace panel offers two send types —
+VLAN tag, cleared for a no-tag handoff); every chassis with `radios` renders a
+`Radio.channel` config input (`setRadioChannel`, ADR 0025 — configuration only,
+never an RF or coverage claim) and every `wireless` function (`ap`, `client`,
+or `mesh`) renders SSID and VLAN controls (`setWireless`, syncing owned bridge
+members so mesh nodes can reproduce catalogue row 20 `ssid-untagged` and
+extenders can edit `ap` and `client` functions independently); the trace panel offers two send types —
 ICMP echo to a destination IP, or DHCP DISCOVER, a broadcast that hides the
 destination input and renders request hops only (the flood path and the
 OFFERs; walk observations labelled by phase and the flow-level ones) — and renders the engine's

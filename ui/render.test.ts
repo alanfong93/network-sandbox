@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addPreset, addFirewallRule, addResolverRecord, completeLink, initialState, removeLink, removeResolverRecord, select, setHostAddress, setIspHandoff, setLinkUp, setNatOn, setPortAcceptable, setPvid, setResolverRecord, setRouterIfaceVlan, setRouterPortCount, setStpOn, setUntaggedVlans, setWirelessAp, startLink } from './state';
+import { addPreset, addFirewallRule, addResolverRecord, completeLink, initialState, removeLink, removeResolverRecord, select, setHostAddress, setIspHandoff, setLinkUp, setNatOn, setPortAcceptable, setPvid, setRadioChannel, setResolverRecord, setRouterIfaceVlan, setRouterPortCount, setStpOn, setUntaggedVlans, setWireless, setWirelessAp, startLink } from './state';
 import { renderInspector, renderLinks, renderTrace } from './render';
 import { COLD_TRACE_NOTICE, runTrace } from './trace';
 
@@ -1258,5 +1258,85 @@ describe('inspector STP toggle (#181)', () => {
     const malformedHtml = renderInspector(select(malformedState, unm!));
     expect(malformedHtml).not.toContain('data-action="stp-on"');
     expect(malformedHtml).not.toContain('data-action="stp-priority"');
+  });
+});
+
+describe('inspector wireless (mesh/client/ap) & radio channel (#183)', () => {
+  const forbiddenRf = /\b(interference|coverage|power|rssi|throughput|phyRate|airtime)\b/i;
+
+  it('renders radio-config and ssid-map with mode for access-point, mesh-node, and extender, and omits radio-config when radios is empty', () => {
+    let state = addPreset(initialState, 'access-point');
+    state = addPreset(state, 'mesh-node');
+    state = addPreset(state, 'extender');
+    state = addPreset(state, 'host');
+    const [ap, mesh, ext, host] = state.topology.devices.map((d) => d.id);
+
+    // access-point
+    const apWithCh = setRadioChannel(state, ap!, 'radio0', 36);
+    const apHtml = renderInspector(select(apWithCh, ap!));
+    expect(apHtml).toContain(
+      '<fieldset class="radio-config"><legend>Radio (radio0, 5 GHz)</legend><label>Channel <input type="number" min="1" step="1" data-action="radio-channel" data-radio="radio0" value="36"></label></fieldset>',
+    );
+    expect(apHtml).toContain('<fieldset class="ssid-map"><legend>SSID (wlan, ap)</legend>');
+    expect(apHtml.indexOf('class="radio-config"')).toBeLessThan(apHtml.indexOf('class="ssid-map"'));
+    expect(apHtml).not.toMatch(forbiddenRf);
+
+    // mesh-node
+    const meshEdited = setWireless(state, mesh!, 'wlan', { ssid: 'guest', vlan: 30 });
+    const meshHtml = renderInspector(select(meshEdited, mesh!));
+    expect(meshHtml).toContain(
+      '<fieldset class="radio-config"><legend>Radio (radio0, 5 GHz)</legend><label>Channel <input type="number" min="1" step="1" data-action="radio-channel" data-radio="radio0" value=""></label></fieldset>',
+    );
+    expect(meshHtml).toContain('<fieldset class="ssid-map"><legend>SSID (wlan, mesh)</legend>');
+    expect(meshHtml).toContain('data-action="wireless-ssid" data-fn="wlan" value="guest"');
+    expect(meshHtml).toContain('data-action="wireless-vlan" data-fn="wlan" value="30"');
+    expect(meshHtml).not.toMatch(forbiddenRf);
+
+    // extender: one radio + ap and client SSID fieldsets
+    const extHtml = renderInspector(select(state, ext!));
+    expect(extHtml.match(/class="radio-config"/g) ?? []).toHaveLength(1);
+    expect(extHtml).toContain('<legend>Radio (radio0, 5 GHz)</legend>');
+    expect(extHtml).toContain('<legend>SSID (wlan-ap, ap)</legend>');
+    expect(extHtml).toContain('<legend>SSID (wlan-sta, client)</legend>');
+    expect(extHtml).toContain('data-action="wireless-ssid" data-fn="wlan-ap"');
+    expect(extHtml).toContain('data-action="wireless-ssid" data-fn="wlan-sta"');
+    expect(extHtml).not.toMatch(forbiddenRf);
+
+    // host (radios: []) omits radio-config and ssid-map
+    const hostHtml = renderInspector(select(state, host!));
+    expect(hostHtml).not.toContain('radio-config');
+    expect(hostHtml).not.toContain('data-action="radio-channel"');
+    expect(hostHtml).not.toContain('ssid-map');
+  });
+
+  it('escapes hostile radio.id, fn.id, and fn.ssid in rendered inspector HTML', () => {
+    let state = addPreset(initialState, 'mesh-node');
+    const meshId = state.topology.devices[0]!.id;
+    state = {
+      ...state,
+      topology: {
+        ...state.topology,
+        devices: state.topology.devices.map((d) =>
+          d.id === meshId
+            ? {
+                ...d,
+                radios: [{ id: 'r"<0>', band: '5' as const, channel: 44 }],
+                functions: d.functions.map((fn) =>
+                  fn.kind === 'wireless'
+                    ? { ...fn, id: 'fn"<a>', radio: 'r"<0>', ssid: 's"<b>&c' }
+                    : fn,
+                ),
+              }
+            : d,
+        ),
+      },
+    };
+    const html = renderInspector(select(state, meshId));
+    expect(html).toContain('<legend>Radio (r&quot;&lt;0&gt;, 5 GHz)</legend>');
+    expect(html).toContain('data-radio="r&quot;&lt;0&gt;"');
+    expect(html).toContain('<legend>SSID (fn&quot;&lt;a&gt;, mesh)</legend>');
+    expect(html).toContain('data-fn="fn&quot;&lt;a&gt;"');
+    expect(html).toContain('value="s&quot;&lt;b&gt;&amp;c"');
+    expect(html).not.toMatch(forbiddenRf);
   });
 });

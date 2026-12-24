@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addPreset, completeLink, initialState, setHostAddress, setLinkUp, setPortMode, setPvid, setRouterIfaceVlan, setRouterPortCount, setStpOn, setTaggedVlans, setUntaggedVlans, startLink } from './state';
+import { addPreset, completeLink, initialState, setHostAddress, setLinkUp, setPortMode, setPvid, setRouterIfaceVlan, setRouterPortCount, setStpOn, setTaggedVlans, setUntaggedVlans, setWireless, startLink } from './state';
 import { COLD_TRACE_NOTICE, NO_TIMERS_NOTICE, runTrace } from './trace';
 
 function twoHostsOnASwitch() {
@@ -431,5 +431,36 @@ describe('STP toggle and catalogue row 16 (#181)', () => {
     const cleanTrace = runTrace(stpOn.topology, { from: h1!, dstIp: h2Ip });
     expect(cleanTrace.observationCodes).not.toContain('mac-flap');
     expect(cleanTrace.outcome).toBe('round-trip');
+  });
+});
+
+describe('mesh wireless SSID/VLAN and catalogue row 20 (#183)', () => {
+  it('editing mesh-node SSID/VLAN to guest/30 via setWireless triggers catalogue row 20 (ssid-untagged) end-to-end from palette presets', () => {
+    let state = initialState;
+    state = addPreset(state, 'host');
+    state = addPreset(state, 'mesh-node');
+    state = addPreset(state, 'switch');
+    state = addPreset(state, 'host');
+    const [h1, mesh, sw, h2] = state.topology.devices.map((d) => d.id);
+    const h2Ip = state.topology.devices[3]!.ip!;
+
+    state = setPvid(state, sw!, '1', 10);
+    state = setUntaggedVlans(state, sw!, '1', [10]);
+    state = setPvid(state, sw!, '2', 10);
+    state = setUntaggedVlans(state, sw!, '2', [10]);
+
+    state = startLink(state, h1!, '1');
+    state = completeLink(state, mesh!, 'wifi');
+    state = startLink(state, mesh!, 'bh');
+    state = completeLink(state, sw!, '1');
+    state = startLink(state, sw!, '2');
+    state = completeLink(state, h2!, '1');
+
+    state = setWireless(state, mesh!, 'wlan', { ssid: 'guest', vlan: 30 });
+    const trace = runTrace(state.topology, { from: h1!, dstIp: h2Ip });
+    expect(trace.observationCodes).toContain('ssid-untagged');
+    expect(trace.flowNotes.join('\n')).toContain(
+      'Guest SSID maps to VLAN 30, but this node passes untagged only — clients landed in VLAN 10 with everything else',
+    );
   });
 });

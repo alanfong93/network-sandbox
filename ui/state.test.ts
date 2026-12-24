@@ -16,12 +16,14 @@ import {
   setPortAcceptable,
   setPortIngressFiltering,
   setPvid,
+  setRadioChannel,
   setRouterIfaceVlan,
   setRouterPortCount,
   setStpOn,
   setStpPriority,
   setSwitchPortCount,
   setUntaggedVlans,
+  setWireless,
   setWirelessAp,
   addFirewallRule,
   removeFirewallRule,
@@ -1320,5 +1322,237 @@ describe('setStpOn (#181)', () => {
     if (resolvedStp?.kind === 'stp') {
       expect(resolvedStp.baseMac).toBe('02:00:00:00:03:01');
     }
+  });
+});
+
+describe('setWireless & setRadioChannel (#183)', () => {
+  it('setWireless edits ssid and vlan on ap, mesh-node (syncing wifi + bh), and extender without touching sibling wireless functions', () => {
+    // access-point (ap)
+    let apState = addPreset(initialState, 'access-point');
+    const apId = apState.topology.devices[0]!.id;
+    apState = setWireless(apState, apId, 'wlan', { ssid: '  office  ', vlan: 20 });
+    expect(apState.notice).toBeNull();
+    const ap = apState.topology.devices[0]!;
+    const apWlan = ap.functions.find((fn) => fn.id === 'wlan');
+    expect(apWlan?.kind === 'wireless' ? apWlan.ssid : '').toBe('office');
+    expect(apWlan?.kind === 'wireless' ? apWlan.vlan : 0).toBe(20);
+    const apBr = ap.functions.find((fn) => fn.kind === 'bridging');
+    expect(apBr?.kind).toBe('bridging');
+    if (apBr?.kind === 'bridging') {
+      const wifi = apBr.members.find((m) => m.port === 'wifi')!;
+      const up = apBr.members.find((m) => m.port === 'up')!;
+      expect(wifi.pvid).toBe(20);
+      expect([...wifi.untaggedVlans]).toEqual([20]);
+      // Non-owned bridge port (up, ownedBy 'br') stays untouched
+      expect(up.mode).toBe('trunk');
+      expect(up.pvid).toBe(1);
+      expect([...up.taggedVlans]).toEqual([10]);
+      expect([...up.untaggedVlans]).toEqual([]);
+    }
+
+    // mesh-node (mesh): both wifi and bh are owned by 'wlan'
+    let meshState = addPreset(initialState, 'mesh-node');
+    const meshId = meshState.topology.devices[0]!.id;
+    meshState = setWireless(meshState, meshId, 'wlan', { ssid: 'guest', vlan: 30 });
+    expect(meshState.notice).toBeNull();
+    const mesh = meshState.topology.devices[0]!;
+    const meshWlan = mesh.functions.find((fn) => fn.id === 'wlan');
+    expect(meshWlan?.kind === 'wireless' ? meshWlan.ssid : '').toBe('guest');
+    expect(meshWlan?.kind === 'wireless' ? meshWlan.vlan : 0).toBe(30);
+    const meshBr = mesh.functions.find((fn) => fn.kind === 'bridging');
+    if (meshBr?.kind === 'bridging') {
+      const wifi = meshBr.members.find((m) => m.port === 'wifi')!;
+      const bh = meshBr.members.find((m) => m.port === 'bh')!;
+      expect(wifi.pvid).toBe(30);
+      expect([...wifi.untaggedVlans]).toEqual([30]);
+      expect(bh.pvid).toBe(30);
+      expect([...bh.untaggedVlans]).toEqual([30]);
+    }
+
+    // extender (ap + client sharing radio0): editing wlan-sta leaves wlan-ap & wifi untouched and vice versa
+    let extState = addPreset(initialState, 'extender');
+    const extId = extState.topology.devices[0]!.id;
+    extState = setWireless(extState, extId, 'wlan-sta', { ssid: 'uplink', vlan: 40 });
+    expect(extState.notice).toBeNull();
+    let ext = extState.topology.devices[0]!;
+    let extAp = ext.functions.find((fn) => fn.id === 'wlan-ap');
+    let extSta = ext.functions.find((fn) => fn.id === 'wlan-sta');
+    let extBr = ext.functions.find((fn) => fn.kind === 'bridging');
+    expect(extSta?.kind === 'wireless' ? extSta.ssid : '').toBe('uplink');
+    expect(extSta?.kind === 'wireless' ? extSta.vlan : 0).toBe(40);
+    expect(extAp?.kind === 'wireless' ? extAp.ssid : '').toBe('main');
+    expect(extAp?.kind === 'wireless' ? extAp.vlan : 0).toBe(10);
+    if (extBr?.kind === 'bridging') {
+      expect(extBr.members.find((m) => m.port === 'up')!.pvid).toBe(40);
+      expect([...extBr.members.find((m) => m.port === 'up')!.untaggedVlans]).toEqual([40]);
+      expect(extBr.members.find((m) => m.port === 'wifi')!.pvid).toBe(10);
+      expect([...extBr.members.find((m) => m.port === 'wifi')!.untaggedVlans]).toEqual([10]);
+    }
+
+    extState = setWireless(extState, extId, 'wlan-ap', { ssid: 'recast', vlan: 50 });
+    ext = extState.topology.devices[0]!;
+    extAp = ext.functions.find((fn) => fn.id === 'wlan-ap');
+    extSta = ext.functions.find((fn) => fn.id === 'wlan-sta');
+    extBr = ext.functions.find((fn) => fn.kind === 'bridging');
+    expect(extAp?.kind === 'wireless' ? extAp.ssid : '').toBe('recast');
+    expect(extAp?.kind === 'wireless' ? extAp.vlan : 0).toBe(50);
+    expect(extSta?.kind === 'wireless' ? extSta.ssid : '').toBe('uplink');
+    expect(extSta?.kind === 'wireless' ? extSta.vlan : 0).toBe(40);
+    if (extBr?.kind === 'bridging') {
+      expect(extBr.members.find((m) => m.port === 'wifi')!.pvid).toBe(50);
+      expect([...extBr.members.find((m) => m.port === 'wifi')!.untaggedVlans]).toEqual([50]);
+      expect(extBr.members.find((m) => m.port === 'up')!.pvid).toBe(40);
+      expect([...extBr.members.find((m) => m.port === 'up')!.untaggedVlans]).toEqual([40]);
+    }
+  });
+
+  it('setWireless preserves unrelated BridgePort properties, rejects invalid patches atomically, and is idempotent', () => {
+    let state = addPreset(initialState, 'access-point');
+    const apId = state.topology.devices[0]!.id;
+    // Customize unrelated BridgePort properties on wifi
+    state = {
+      ...state,
+      topology: {
+        ...state.topology,
+        devices: state.topology.devices.map((d) =>
+          d.id === apId
+            ? {
+                ...d,
+                functions: d.functions.map((fn) =>
+                  fn.kind === 'bridging'
+                    ? {
+                        ...fn,
+                        members: fn.members.map((m) =>
+                          m.port === 'wifi'
+                            ? {
+                                ...m,
+                                mode: 'trunk' as const,
+                                taggedVlans: new Set([99]),
+                                acceptableFrameTypes: 'untagged-only' as const,
+                                ingressFiltering: false,
+                              }
+                            : m,
+                        ),
+                      }
+                    : fn,
+                ),
+              }
+            : d,
+        ),
+      },
+    };
+
+    // Atomic rejections leave topology untouched
+    const badVlan = setWireless(state, apId, 'wlan', { ssid: 'guest', vlan: 0 });
+    expect(badVlan.notice).toBe('SSID VLAN invalid');
+    expect(badVlan.topology).toBe(state.topology);
+
+    const badSsid = setWireless(state, apId, 'wlan', { ssid: '   ', vlan: 20 });
+    expect(badSsid.notice).toBe('SSID invalid');
+    expect(badSsid.topology).toBe(state.topology);
+
+    const badVlanHigh = setWireless(state, apId, 'wlan', { vlan: 4095 });
+    expect(badVlanHigh.notice).toBe('SSID VLAN invalid');
+    expect(badVlanHigh.topology).toBe(state.topology);
+
+    const badFn = setWireless(state, apId, 'no-such-fn', { ssid: 'guest' });
+    expect(badFn.notice).toBe('SSID mapping requires a wireless function');
+    expect(badFn.topology).toBe(state.topology);
+
+    const nonWirelessFn = setWireless(state, apId, 'br', { ssid: 'guest' });
+    expect(nonWirelessFn.notice).toBe('SSID mapping requires a wireless function');
+    expect(nonWirelessFn.topology).toBe(state.topology);
+
+    // Valid VLAN update preserves mode, taggedVlans, acceptableFrameTypes, ingressFiltering
+    const updated = setWireless(state, apId, 'wlan', { vlan: 25 });
+    expect(updated.notice).toBeNull();
+    const br = updated.topology.devices[0]!.functions.find((fn) => fn.kind === 'bridging');
+    if (br?.kind === 'bridging') {
+      const wifi = br.members.find((m) => m.port === 'wifi')!;
+      expect(wifi.pvid).toBe(25);
+      expect([...wifi.untaggedVlans]).toEqual([25]);
+      expect(wifi.mode).toBe('trunk');
+      expect([...wifi.taggedVlans]).toEqual([99]);
+      expect(wifi.acceptableFrameTypes).toBe('untagged-only');
+      expect(wifi.ingressFiltering).toBe(false);
+    }
+
+    // Idempotent no-op returns exact state identity when notice is null, or clears notice
+    expect(setWireless(updated, apId, 'wlan', { ssid: 'main', vlan: 25 })).toBe(updated);
+    const withNotice: EditorState = { ...updated, notice: 'old' };
+    const cleared = setWireless(withNotice, apId, 'wlan', { ssid: 'main', vlan: 25 });
+    expect(cleared).not.toBe(withNotice);
+    expect(cleared.notice).toBeNull();
+    expect(cleared.topology).toBe(withNotice.topology);
+  });
+
+  it('setWirelessAp remains backwards-compatible and rejects mesh/client functions', () => {
+    let state = addPreset(initialState, 'mesh-node');
+    state = addPreset(state, 'extender');
+    const [meshId, extId] = state.topology.devices.map((d) => d.id);
+
+    const meshReject = setWirelessAp(state, meshId!, 'wlan', { ssid: 'guest', vlan: 30 });
+    expect(meshReject.notice).toBe('SSID mapping is an AP wireless function');
+    expect(meshReject.topology).toBe(state.topology);
+
+    const clientReject = setWirelessAp(state, extId!, 'wlan-sta', { ssid: 'up', vlan: 30 });
+    expect(clientReject.notice).toBe('SSID mapping is an AP wireless function');
+    expect(clientReject.topology).toBe(state.topology);
+
+    const apAllowed = setWirelessAp(state, extId!, 'wlan-ap', { ssid: 'recast', vlan: 30 });
+    expect(apAllowed.notice).toBeNull();
+    const extAp = apAllowed.topology.devices[1]!.functions.find((fn) => fn.id === 'wlan-ap');
+    expect(extAp?.kind === 'wireless' ? extAp.ssid : '').toBe('recast');
+    expect(extAp?.kind === 'wireless' ? extAp.vlan : 0).toBe(30);
+  });
+
+  it('setRadioChannel sets positive safe integer, clears with undefined, round-trips JSON, validates, and is idempotent', () => {
+    let state = addPreset(initialState, 'access-point');
+    const apId = state.topology.devices[0]!.id;
+
+    // Set channel 36
+    const set36 = setRadioChannel(state, apId, 'radio0', 36);
+    expect(set36.notice).toBeNull();
+    expect(set36.topology.devices[0]!.radios[0]!.channel).toBe(36);
+
+    // JSON round-trip with channel set
+    const json36 = exportSandbox(set36.topology, set36.layout);
+    expect(JSON.parse(json36).topology.devices[0].radios[0].channel).toBe(36);
+    expect(importSandbox(json36).topology.devices[0]!.radios[0]!.channel).toBe(36);
+
+    // Idempotent no-op when channel unchanged
+    expect(setRadioChannel(set36, apId, 'radio0', 36)).toBe(set36);
+    const withNotice: EditorState = { ...set36, notice: 'stale' };
+    const clearedNotice = setRadioChannel(withNotice, apId, 'radio0', 36);
+    expect(clearedNotice).not.toBe(withNotice);
+    expect(clearedNotice.notice).toBeNull();
+    expect(clearedNotice.topology).toBe(withNotice.topology);
+
+    // Clear channel with undefined omits the key
+    const cleared = setRadioChannel(set36, apId, 'radio0', undefined);
+    expect(cleared.notice).toBeNull();
+    expect('channel' in cleared.topology.devices[0]!.radios[0]!).toBe(false);
+    expect(setRadioChannel(cleared, apId, 'radio0', undefined)).toBe(cleared);
+
+    // JSON round-trip with channel cleared omits the key
+    const jsonCleared = exportSandbox(cleared.topology, cleared.layout);
+    expect('channel' in JSON.parse(jsonCleared).topology.devices[0].radios[0]).toBe(false);
+    expect('channel' in importSandbox(jsonCleared).topology.devices[0]!.radios[0]!).toBe(false);
+
+    // Reject invalid channels without mutating topology
+    for (const bad of [0, -1, 3.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1, '36' as unknown as number]) {
+      const res = setRadioChannel(set36, apId, 'radio0', bad);
+      expect(res.notice).toBe('Radio channel must be a positive integer');
+      expect(res.topology).toBe(set36.topology);
+    }
+
+    // Unknown device or unknown radio
+    const badDevice = setRadioChannel(set36, 'no-such-device', 'radio0', 44);
+    expect(badDevice.notice).toBe('Radio not found');
+    expect(badDevice.topology).toBe(set36.topology);
+
+    const badRadio = setRadioChannel(set36, apId, 'radio99', 44);
+    expect(badRadio.notice).toBe('Radio not found');
+    expect(badRadio.topology).toBe(set36.topology);
   });
 });

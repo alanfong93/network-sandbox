@@ -145,7 +145,10 @@ via `setLinkUp` to toggle `Link.up` for failover runs and mark down cables
 dashed with a `down` label on the SVG canvas), edit in the inspector (including
 toggling STP on or off via `setStpOn` on any VLAN-aware bridging chassis so
 redundant links reproduce catalogue row 16 `mac-flap` when STP is off and
-restore loop blocking when re-enabled), send, read
+restore loop blocking when re-enabled, editing wireless SSID and VLAN across
+`ap`, `client`, and `mesh` functions via `setWireless` so mesh nodes reproduce
+catalogue row 20 `ssid-untagged`, and setting or clearing `Radio.channel`
+config via `setRadioChannel` per ADR 0025), send, read
 sentences, export — **Export file** writes the keep-file, credentials
 included; **Export share copy** writes the same envelope without them,
 marked `sharing: { credentials: 'stripped' }`, and importing a marked file
@@ -178,7 +181,7 @@ flowchart TD
     UL --> SE
     SL --> LU[Set down or Set up a link via setLinkUp<br>marks cable down on canvas]
     LU --> SE
-    CL --> IN[Inspector: PVID, WAN VLAN,<br>STP on/off, ISP check, SSID VLAN, firewall]
+    CL --> IN[Inspector: PVID, WAN VLAN,<br>STP on/off, ISP check, wireless SSID/VLAN,<br>Radio.channel, firewall]
     IN --> SE
     SE --> SD[Send: createRunContext<br>runFlow on the topology]
     SD --> HO[Hops, STP warning,<br>cold-trace notice]
