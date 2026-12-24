@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addPreset, completeLink, initialState, setHostAddress, setLinkUp, setPortMode, setPvid, setRouterIfaceVlan, setRouterPortCount, setStpOn, setTaggedVlans, setUntaggedVlans, setWireless, startLink } from './state';
+import { addPreset, addWirelessAp, completeLink, initialState, setHostAddress, setLinkUp, setPortMode, setPvid, setRouterIfaceVlan, setRouterPortCount, setStpOn, setTaggedVlans, setUntaggedVlans, setWireless, startLink } from './state';
 import { COLD_TRACE_NOTICE, NO_TIMERS_NOTICE, runTrace } from './trace';
 
 function twoHostsOnASwitch() {
@@ -462,5 +462,99 @@ describe('mesh wireless SSID/VLAN and catalogue row 20 (#183)', () => {
     expect(trace.flowNotes.join('\n')).toContain(
       'Guest SSID maps to VLAN 30, but this node passes untagged only — clients landed in VLAN 10 with everything else',
     );
+  });
+});
+
+describe('multi-SSID AP trunk end-to-end (#185, SPEC s3, s9)', () => {
+  it('3-SSID AP drops VLAN 30 on uplink trunk until taggedVlans includes 30, then isolates VLAN 10 and VLAN 30', () => {
+    let state = initialState;
+    state = addPreset(state, 'access-point');
+    state = addPreset(state, 'switch');
+    state = addPreset(state, 'host'); // c10
+    state = addPreset(state, 'host'); // c20
+    state = addPreset(state, 'host'); // c30
+    state = addPreset(state, 'host'); // h10
+    state = addPreset(state, 'host'); // h30
+    const [ap, sw, c10, c20, c30, h10, h30] = state.topology.devices.map((d) => d.id);
+    const h10Ip = state.topology.devices[5]!.ip!;
+    const h30Ip = state.topology.devices[6]!.ip!;
+
+    // Add wlan2 (VLAN 20) and wlan3 (VLAN 30), rename to iot and guest
+    state = addWirelessAp(state, ap!);
+    state = addWirelessAp(state, ap!);
+    state = setWireless(state, ap!, 'wlan2', { ssid: 'iot' });
+    state = setWireless(state, ap!, 'wlan3', { ssid: 'guest' });
+
+    // Configure switch: port 1 trunk [10, 20, 30], port 2 access VLAN 10, port 3 access VLAN 30
+    state = setPortMode(state, sw!, '1', 'trunk');
+    state = setTaggedVlans(state, sw!, '1', [10, 20, 30]);
+    state = setPvid(state, sw!, '2', 10);
+    state = setUntaggedVlans(state, sw!, '2', [10]);
+    state = setPvid(state, sw!, '3', 30);
+    state = setUntaggedVlans(state, sw!, '3', [30]);
+
+    // Cable ap:up — sw:1, wireless clients to wifi/wifi2/wifi3, wired hosts to sw:2 and sw:3
+    state = startLink(state, ap!, 'up');
+    state = completeLink(state, sw!, '1');
+    state = startLink(state, c10!, '1');
+    state = completeLink(state, ap!, 'wifi');
+    state = startLink(state, c20!, '1');
+    state = completeLink(state, ap!, 'wifi2');
+    state = startLink(state, c30!, '1');
+    state = completeLink(state, ap!, 'wifi3');
+    state = startLink(state, h10!, '1');
+    state = completeLink(state, sw!, '2');
+    state = startLink(state, h30!, '1');
+    state = completeLink(state, sw!, '3');
+
+    // 1. Before adding VLAN 30 to ap:up (taggedVlans still [10]):
+    // c30 -> h30 fails on ap: the cold ARP broadcast classifies onto VLAN 30
+    // and drops at destination-lookup because ap:up is not a member of VLAN 30
+    // (never reaching sw).
+    const beforeTrunk = runTrace(state.topology, { from: c30!, dstIp: h30Ip });
+    expect(beforeTrunk.outcome).toBe('request-failed');
+    expect(
+      beforeTrunk.requestHops.some(
+        (hop) =>
+          hop.device === ap &&
+          hop.step === 'ssid-vlan' &&
+          hop.vlan === 30,
+      ),
+    ).toBe(true);
+    expect(
+      beforeTrunk.requestHops.some(
+        (hop) =>
+          hop.device === ap &&
+          hop.step === 'destination-lookup' &&
+          hop.action === 'dropped' &&
+          hop.vlan === 30,
+      ),
+    ).toBe(true);
+    expect(beforeTrunk.requestHops.some((hop) => hop.device === sw)).toBe(false);
+
+    // 2. After adding VLANs [10, 20, 30] to ap:up trunk:
+    state = setTaggedVlans(state, ap!, 'up', [10, 20, 30]);
+
+    // c10 -> h10 succeeds (round-trip on VLAN 10)
+    const v10Trace = runTrace(state.topology, { from: c10!, dstIp: h10Ip });
+    expect(v10Trace.outcome).toBe('round-trip');
+    expect(
+      v10Trace.requestHops.some(
+        (hop) => hop.device === ap && hop.step === 'ssid-vlan' && hop.vlan === 10,
+      ),
+    ).toBe(true);
+
+    // c30 -> h30 succeeds (round-trip on VLAN 30)
+    const v30Trace = runTrace(state.topology, { from: c30!, dstIp: h30Ip });
+    expect(v30Trace.outcome).toBe('round-trip');
+    expect(
+      v30Trace.requestHops.some(
+        (hop) => hop.device === ap && hop.step === 'ssid-vlan' && hop.vlan === 30,
+      ),
+    ).toBe(true);
+
+    // c30 -> h10 fails (request-failed: VLAN 30 isolated from VLAN 10)
+    const isolatedTrace = runTrace(state.topology, { from: c30!, dstIp: h10Ip });
+    expect(isolatedTrace.outcome).toBe('request-failed');
   });
 });

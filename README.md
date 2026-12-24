@@ -95,8 +95,8 @@ Palette labels come from `ui/presets.ts`. **Engine** means the TypeScript librar
 | Unmanaged switch | yes | palette; VLAN membership controls hidden | |
 | Router (routing, NAT, DHCP, firewall) | yes | palette; LAN/WAN jack counts, iface VLAN, NAT on/off, inter-VLAN firewall, dhcp-server | |
 | L3 switch | yes | palette; SVI VLAN is not an independent inspector control | |
-| Access point (SSID → VLAN) | yes | palette; SSID, VLAN, Radio.channel | |
-| Extender (ap+client on one radio) | yes | palette; ap + client SSID, VLAN, Radio.channel | |
+| Access point (SSID → VLAN) | yes | palette; add/remove AP SSIDs on radio, SSID, VLAN, Radio.channel | |
+| Extender (ap+client on one radio) | yes | palette; add/remove AP SSIDs on radio, ap + client SSID, VLAN, Radio.channel | |
 | Mesh node | yes | palette; mesh SSID, VLAN, Radio.channel | |
 | ISP modem (PPPoE / tagged WAN) | yes | palette | |
 | Standalone DHCP server | yes | palette | |

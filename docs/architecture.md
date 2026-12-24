@@ -191,7 +191,12 @@ VLAN tag, cleared for a no-tag handoff); every chassis with `radios` renders a
 never an RF or coverage claim) and every `wireless` function (`ap`, `client`,
 or `mesh`) renders SSID and VLAN controls (`setWireless`, syncing owned bridge
 members so mesh nodes can reproduce catalogue row 20 `ssid-untagged` and
-extenders can edit `ap` and `client` functions independently); the trace panel offers two send types —
+extenders can edit `ap` and `client` functions independently); bridged radios
+with an `ap` function also offer `Add SSID` (`addWirelessAp`) and, when two or
+more `ap` SSIDs share that radio, `Remove SSID` (`removeWirelessAp`) so users
+can compose multi-SSID APs sharing one radio with matching access bridge ports
+and internal edges while leaving uplink trunk `taggedVlans` untouched (ADR 0008,
+ADR 0013) and refusing to remove the last AP SSID or any cabled/pending port; the trace panel offers two send types —
 ICMP echo to a destination IP, or DHCP DISCOVER, a broadcast that hides the
 destination input and renders request hops only (the flood path and the
 OFFERs; walk observations labelled by phase and the flow-level ones) — and renders the engine's

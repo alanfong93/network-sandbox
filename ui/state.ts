@@ -3,7 +3,9 @@ import type {
   BridgePort,
   Chassis,
   DeviceId,
+  Fn,
   Link,
+  Radio,
   RouterIface,
   Topology,
   VlanId,
@@ -237,6 +239,201 @@ export function setRadioChannel(
         }
         return { ...item, channel };
       }),
+    })),
+    notice: null,
+  };
+}
+
+/**
+ * Add an additional AP-mode SSID sharing a bridged AP radio (#185, SPEC s3, s9).
+ * Allocates the lowest collision-free ordinal >= 2 (`wlanN` / `wifiN`), adds
+ * a matching access `BridgePort` member on the radio's bridge, and wires an
+ * `InternalEdge` without touching unrelated bridge members or uplink trunk
+ * `taggedVlans` (ADR 0008). Capability presence on the target radio gates it
+ * (ADR 0013), never the preset id.
+ */
+export function addWirelessAp(
+  state: EditorState,
+  deviceId: DeviceId,
+  radioId?: string,
+): EditorState {
+  if (radioId !== undefined && typeof radioId !== 'string') {
+    return state;
+  }
+  const chassis = deviceOf(state.topology, deviceId);
+  let radio: Radio | undefined;
+  if (radioId !== undefined) {
+    radio = chassis?.radios.find((r) => r.id === radioId);
+  } else if (chassis) {
+    const firstAp = chassis.functions.find(
+      (fn): fn is Extract<Fn, { kind: 'wireless' }> =>
+        fn.kind === 'wireless' &&
+        fn.mode === 'ap' &&
+        chassis.radios.some((r) => r.id === fn.radio),
+    );
+    radio = firstAp
+      ? chassis.radios.find((r) => r.id === firstAp.radio)
+      : undefined;
+  }
+  const apOnRadio =
+    chassis && radio
+      ? chassis.functions.filter(
+          (fn): fn is Extract<Fn, { kind: 'wireless' }> =>
+            fn.kind === 'wireless' && fn.mode === 'ap' && fn.radio === radio.id,
+        )
+      : [];
+  const linkedEdge = chassis?.internal.find(
+    (edge) =>
+      apOnRadio.some((ap) => ap.id === edge.from) &&
+      chassis.functions.some(
+        (fn) => fn.kind === 'bridging' && fn.id === edge.to,
+      ),
+  );
+  const bridge = linkedEdge
+    ? chassis?.functions.find(
+        (fn) => fn.kind === 'bridging' && fn.id === linkedEdge.to,
+      )
+    : chassis?.functions.find((fn) => fn.kind === 'bridging');
+  if (
+    !chassis ||
+    !radio ||
+    apOnRadio.length === 0 ||
+    !bridge ||
+    bridge.kind !== 'bridging'
+  ) {
+    return { ...state, notice: 'Adding an SSID requires a bridged AP radio' };
+  }
+  let n = 2;
+  while (
+    chassis.functions.some((fn) => fn.id === `wlan${n}`) ||
+    chassis.ports.some((p) => p.id === `wifi${n}`) ||
+    chassis.functions.some(
+      (fn) =>
+        fn.kind === 'bridging' &&
+        fn.members.some((m) => m.port === `wifi${n}`),
+    )
+  ) {
+    n++;
+  }
+  const fnId = `wlan${n}`;
+  const portId = `wifi${n}`;
+  const usedVlans = new Set(
+    apOnRadio.flatMap((fn) => (fn.vlan !== undefined ? [fn.vlan] : [])),
+  );
+  const vlan = [10, 20, 30, 40].find((v) => !usedVlans.has(v)) ?? 10;
+  const ssid = `ssid-${n}`;
+  const targetRadioId = radio.id;
+  const targetBridgeId = bridge.id;
+  return {
+    ...withChassis(state, deviceId, (box) => {
+      const newPort = { id: portId, mtu: defaults.portMtu, ownedBy: fnId };
+      let lastWirelessIdx = -1;
+      for (let i = 0; i < box.ports.length; i++) {
+        if (isWirelessPort(box, box.ports[i]!.id)) lastWirelessIdx = i;
+      }
+      const ports =
+        lastWirelessIdx >= 0
+          ? [
+              ...box.ports.slice(0, lastWirelessIdx + 1),
+              newPort,
+              ...box.ports.slice(lastWirelessIdx + 1),
+            ]
+          : [...box.ports, newPort];
+      const newFn: Extract<Fn, { kind: 'wireless' }> = {
+        kind: 'wireless',
+        id: fnId,
+        radio: targetRadioId,
+        mode: 'ap',
+        ssid,
+        vlan,
+      };
+      return {
+        ...box,
+        ports,
+        functions: [
+          ...box.functions.map((fn) =>
+            fn.kind === 'bridging' && fn.id === targetBridgeId
+              ? { ...fn, members: [...fn.members, accessMember(portId, vlan)] }
+              : fn,
+          ),
+          newFn,
+        ],
+        internal: [...box.internal, { from: fnId, to: targetBridgeId }],
+      };
+    }),
+    notice: null,
+  };
+}
+
+/**
+ * Remove an AP-mode wireless function and its owned ports, bridge members,
+ * and internal edges (#185). Refuses to remove non-AP functions, the last AP
+ * SSID on a radio, or any owned port with a pending or active link (never
+ * silently unlinking, matching #124 / #125).
+ */
+export function removeWirelessAp(
+  state: EditorState,
+  deviceId: DeviceId,
+  fnId: string,
+): EditorState {
+  if (typeof fnId !== 'string') {
+    return state;
+  }
+  const chassis = deviceOf(state.topology, deviceId);
+  const fn = chassis?.functions.find((item) => item.id === fnId);
+  if (!chassis || !fn || fn.kind !== 'wireless' || fn.mode !== 'ap') {
+    return { ...state, notice: 'Only an AP wireless function can be removed' };
+  }
+  const apOnRadio = chassis.functions.filter(
+    (item) =>
+      item.kind === 'wireless' &&
+      item.mode === 'ap' &&
+      item.radio === fn.radio,
+  );
+  if (apOnRadio.length <= 1) {
+    return { ...state, notice: 'At least one AP SSID must remain on the radio' };
+  }
+  const ownedPorts = chassis.ports
+    .filter((port) => port.ownedBy === fnId)
+    .map((port) => port.id);
+  if (
+    state.pendingLink?.device === deviceId &&
+    ownedPorts.includes(state.pendingLink.port)
+  ) {
+    return {
+      ...state,
+      notice: `Port ${state.pendingLink.port} is waiting for a link - cancel it first`,
+    };
+  }
+  const linked = ownedPorts.filter((portId) =>
+    portOccupied(state.topology, deviceId, portId),
+  );
+  if (linked.length > 0) {
+    return {
+      ...state,
+      notice: `Port${linked.length > 1 ? 's' : ''} ${linked.join(', ')} ${
+        linked.length > 1 ? 'have' : 'has'
+      } links - unlink them first`,
+    };
+  }
+  const ownedSet = new Set(ownedPorts);
+  return {
+    ...withChassis(state, deviceId, (box) => ({
+      ...box,
+      ports: box.ports.filter((port) => !ownedSet.has(port.id)),
+      functions: box.functions
+        .filter((item) => item.id !== fnId)
+        .map((item) =>
+          item.kind === 'bridging'
+            ? {
+                ...item,
+                members: item.members.filter((m) => !ownedSet.has(m.port)),
+              }
+            : item,
+        ),
+      internal: box.internal.filter(
+        (edge) => edge.from !== fnId && edge.to !== fnId,
+      ),
     })),
     notice: null,
   };

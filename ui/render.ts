@@ -283,17 +283,30 @@ export function renderInspector(state: EditorState): string {
         `<input type="number" data-action="isp-vlan-tag" value="${isp.vlanTag ?? ''}"></label>`,
     );
   }
+  const hasBridge = chassis.functions.some((fn) => fn.kind === 'bridging');
+  const apCountByRadio = new Map<string, number>();
+  for (const fn of chassis.functions) {
+    if (fn.kind === 'wireless' && fn.mode === 'ap') {
+      apCountByRadio.set(fn.radio, (apCountByRadio.get(fn.radio) ?? 0) + 1);
+    }
+  }
   for (const radio of chassis.radios) {
+    const canAddSsid = hasBridge && (apCountByRadio.get(radio.id) ?? 0) >= 1;
     parts.push(
       `<fieldset class="radio-config"><legend>Radio (${esc(radio.id)}, ${esc(radio.band)} GHz)</legend>` +
         `<label>Channel ` +
         `<input type="number" min="1" step="1" data-action="radio-channel" data-radio="${esc(radio.id)}" ` +
         `value="${radio.channel ?? ''}"></label>` +
+        (canAddSsid
+          ? `<button type="button" data-action="wireless-add" data-radio="${esc(radio.id)}">Add SSID</button>`
+          : '') +
         `</fieldset>`,
     );
   }
   for (const fn of chassis.functions) {
     if (fn.kind !== 'wireless') continue;
+    const canRemoveSsid =
+      fn.mode === 'ap' && (apCountByRadio.get(fn.radio) ?? 0) >= 2;
     parts.push(
       `<fieldset class="ssid-map"><legend>SSID (${esc(fn.id)}, ${esc(fn.mode)})</legend>` +
         `<label>SSID ` +
@@ -302,6 +315,9 @@ export function renderInspector(state: EditorState): string {
         `<label>VLAN ` +
         `<input type="number" data-action="wireless-vlan" data-fn="${esc(fn.id)}" ` +
         `value="${fn.vlan ?? ''}"></label>` +
+        (canRemoveSsid
+          ? `<button type="button" data-action="wireless-remove" data-fn="${esc(fn.id)}">Remove SSID</button>`
+          : '') +
         `</fieldset>`,
     );
   }
