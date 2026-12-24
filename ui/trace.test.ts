@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addPreset, completeLink, initialState, setPortMode, setPvid, setTaggedVlans, setUntaggedVlans, startLink } from './state';
+import { addPreset, completeLink, initialState, setHostAddress, setLinkUp, setPortMode, setPvid, setRouterIfaceVlan, setRouterPortCount, setTaggedVlans, setUntaggedVlans, startLink } from './state';
 import { COLD_TRACE_NOTICE, NO_TIMERS_NOTICE, runTrace } from './trace';
 
 function twoHostsOnASwitch() {
@@ -302,5 +302,97 @@ describe('walk observations render in the trace panel (#63)', () => {
     expect(loop).toMatch(/STP cannot break this loop/);
     // No verdict/summary line (ADR 0002).
     expect(trace.flowNotes.join('\n')).not.toMatch(/Outcome:/i);
+  });
+});
+
+describe('Link.up failover and row 25 (#178)', () => {
+  it('toggling a sole WAN link down hits catalogue row 25 and toggling back up restores round-trip', () => {
+    let state = initialState;
+    state = addPreset(state, 'router');
+    state = addPreset(state, 'host');
+    state = addPreset(state, 'host');
+    const [rtr, h1, wanHost] = state.topology.devices.map((d) => d.id);
+    state = setRouterIfaceVlan(state, rtr!, 'wan', undefined);
+    state = startLink(state, h1!, '1');
+    state = completeLink(state, rtr!, 'lan');
+    state = startLink(state, rtr!, 'wan');
+    state = completeLink(state, wanHost!, '1');
+    state = setHostAddress(state, wanHost!, {
+      ip: '203.0.113.1',
+      prefix: 24,
+      gateway: '203.0.113.2',
+    });
+    const wanLinkId = state.topology.links[1]!.id;
+
+    // Up: round-trip succeeds
+    const upTrace = runTrace(state.topology, { from: h1!, dstIp: '203.0.113.1' });
+    expect(upTrace.outcome).toBe('round-trip');
+
+    // Down: router drops at route-lookup with catalogue row 25 sentence
+    const downState = setLinkUp(state, wanLinkId, false);
+    const downTrace = runTrace(downState.topology, { from: h1!, dstIp: '1.1.1.1' });
+    expect(downTrace.outcome).toBe('request-failed');
+    const dropHop = downTrace.requestHops.find(
+      (hop) => hop.device === rtr && hop.step === 'route-lookup' && hop.action === 'dropped',
+    );
+    expect(dropHop).toBeDefined();
+    expect(downTrace.request.join('\n')).toContain(
+      'Default via 203.0.113.1 skipped: its link is down — no usable route',
+    );
+
+    // Restored up: round-trip returns
+    const restoredState = setLinkUp(downState, wanLinkId, true);
+    const restoredTrace = runTrace(restoredState.topology, { from: h1!, dstIp: '203.0.113.1' });
+    expect(restoredTrace.outcome).toBe('round-trip');
+  });
+
+  it('toggling WAN1 down on a 2-WAN router fails over traffic to WAN2', () => {
+    let state = initialState;
+    state = addPreset(state, 'router');
+    state = addPreset(state, 'host');
+    state = addPreset(state, 'host');
+    state = addPreset(state, 'host');
+    const [rtr, h1, wan1Host, wan2Host] = state.topology.devices.map((d) => d.id);
+    state = setRouterIfaceVlan(state, rtr!, 'wan', undefined);
+    state = setRouterPortCount(state, rtr!, 'wan', 2);
+    state = startLink(state, h1!, '1');
+    state = completeLink(state, rtr!, 'lan');
+    state = startLink(state, rtr!, 'wan');
+    state = completeLink(state, wan1Host!, '1');
+    state = startLink(state, rtr!, 'wan2');
+    state = completeLink(state, wan2Host!, '1');
+    state = setHostAddress(state, wan1Host!, {
+      ip: '203.0.113.1',
+      prefix: 24,
+      gateway: '203.0.113.2',
+    });
+    state = setHostAddress(state, wan2Host!, {
+      ip: '198.51.100.1',
+      prefix: 24,
+      gateway: '198.51.100.2',
+    });
+    const wan1LinkId = state.topology.links[1]!.id;
+
+    // Both up: external destination picks WAN1 (203.0.113.1)
+    const bothUp = runTrace(state.topology, { from: h1!, dstIp: '1.1.1.1' });
+    expect(
+      bothUp.requestHops.some(
+        (hop) => hop.device === rtr && hop.step === 'route-lookup' && hop.action === 'forwarded' && hop.outPort === 'wan',
+      ),
+    ).toBe(true);
+
+    // WAN1 down: fails over to WAN2 (198.51.100.1)
+    const wan1Down = setLinkUp(state, wan1LinkId, false);
+    const failover = runTrace(wan1Down.topology, { from: h1!, dstIp: '1.1.1.1' });
+    expect(
+      failover.requestHops.some(
+        (hop) => hop.device === rtr && hop.step === 'route-lookup' && hop.action === 'forwarded' && hop.outPort === 'wan2',
+      ),
+    ).toBe(true);
+    expect(
+      failover.requestHops.some(
+        (hop) => hop.device === rtr && hop.outPort === 'wan',
+      ),
+    ).toBe(false);
   });
 });

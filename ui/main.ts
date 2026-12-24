@@ -31,6 +31,7 @@ import {
   setDhcpScope,
   setHostAddress,
   setIspHandoff,
+  setLinkUp,
   setNatOn,
   setPortAcceptable,
   setPortIngressFiltering,
@@ -120,6 +121,10 @@ function esc(text: string): string {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
+}
+
+function parseLinkIndex(raw: string | undefined): number | undefined {
+  return raw !== undefined && /^\d+$/.test(raw) ? Number(raw) : undefined;
 }
 
 function downloadText(filename: string, text: string): void {
@@ -605,15 +610,23 @@ function onClick(event: MouseEvent): void {
     case 'cancel-link':
       state = cancelLink(state);
       break;
+    case 'set-link-up': {
+      const linkId = target.dataset.link;
+      const rawUp = target.dataset.linkUp;
+      if (linkId !== undefined && (rawUp === 'true' || rawUp === 'false')) {
+        state = setLinkUp(
+          state,
+          linkId,
+          rawUp === 'true',
+          parseLinkIndex(target.dataset.linkIndex),
+        );
+      }
+      break;
+    }
     case 'unlink': {
       const linkId = target.dataset.link;
       if (linkId !== undefined) {
-        const rawIndex = target.dataset.linkIndex;
-        const index =
-          rawIndex !== undefined && rawIndex.trim() !== ''
-            ? Number(rawIndex)
-            : undefined;
-        state = removeLink(state, linkId, index);
+        state = removeLink(state, linkId, parseLinkIndex(target.dataset.linkIndex));
       }
       break;
     }

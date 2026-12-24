@@ -40,12 +40,20 @@ export function renderLinks(state: EditorState): string {
     return '<p class="hint">No links yet.</p>';
   }
   const items = state.topology.links
-    .map(
-      (link, index) =>
+    .map((link, index) => {
+      const status =
+        link.up === false
+          ? `(${esc(link.medium)}, down)`
+          : `(${esc(link.medium)})`;
+      const toggleLabel = link.up === false ? 'Set up' : 'Set down';
+      const toggleUp = link.up === false ? 'true' : 'false';
+      return (
         `<li>${esc(link.a.device)}:${esc(link.a.port)} &mdash; ` +
-        `${esc(link.b.device)}:${esc(link.b.port)} (${esc(link.medium)}) ` +
-        `<button type="button" data-action="unlink" data-link="${esc(link.id)}" data-link-index="${index}">Unlink</button></li>`,
-    )
+        `${esc(link.b.device)}:${esc(link.b.port)} ${status} ` +
+        `<button type="button" data-action="set-link-up" data-link="${esc(link.id)}" data-link-index="${index}" data-link-up="${toggleUp}">${toggleLabel}</button> ` +
+        `<button type="button" data-action="unlink" data-link="${esc(link.id)}" data-link-index="${index}">Unlink</button></li>`
+      );
+    })
     .join('\n');
   return `<ul class="link-list">\n${items}\n</ul>`;
 }
@@ -185,7 +193,14 @@ export function renderInspector(state: EditorState): string {
         link.a.device === chassis.id
           ? `${esc(link.a.port)} &mdash; ${esc(link.b.device)}:${esc(link.b.port)}`
           : `${esc(link.b.port)} &mdash; ${esc(link.a.device)}:${esc(link.a.port)}`;
+      const toggleUp = link.up === false ? 'true' : 'false';
+      const toggleText =
+        link.up === false
+          ? `Set up (${label}, down)`
+          : `Set down (${label})`;
       parts.push(
+        `<button type="button" data-action="set-link-up" data-link="${esc(link.id)}" data-link-index="${index}" data-link-up="${toggleUp}">` +
+          `${toggleText}</button>`,
         `<button type="button" data-action="unlink" data-link="${esc(link.id)}" data-link-index="${index}">` +
           `Unlink (${label})</button>`,
       );

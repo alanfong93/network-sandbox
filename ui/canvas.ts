@@ -270,6 +270,10 @@ export function renderCanvas(
         link.medium === 'wireless'
           ? `<text class="assumption" x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 + 18}" text-anchor="middle">estimate</text>`
           : '';
+      const downLabel =
+        link.up === false
+          ? `<text class="link-down-label" data-link="${esc(link.id)}" x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 + (link.medium === 'wireless' ? 30 : 18)}" text-anchor="middle">down</text>`
+          : '';
       const d = cablePath(a, b);
       // The direction overlay (#122): the same cable path, traversed from
       // the hop's origin toward its destination, carrying the marching
@@ -286,7 +290,8 @@ export function renderCanvas(
         `<path class="link-glow${medium}${down}${riding}" data-link="${esc(link.id)}" d="${d}" />` +
         `<path class="link${medium}${down}${riding}" data-link="${esc(link.id)}" d="${d}" />` +
         flow +
-        assumption
+        assumption +
+        downLabel
       );
     })
     .join('');
