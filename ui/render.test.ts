@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addPreset, addFirewallRule, addResolverRecord, completeLink, initialState, removeLink, removeResolverRecord, select, setHostAddress, setIspHandoff, setLinkUp, setNatOn, setPortAcceptable, setPvid, setRadioChannel, setResolverRecord, setRouterIfaceVlan, setRouterPortCount, setStpOn, setUntaggedVlans, setWireless, setWirelessAp, startLink } from './state';
+import { addPreset, addFirewallRule, addResolverRecord, addWirelessAp, completeLink, initialState, removeLink, removeResolverRecord, removeWirelessAp, select, setHostAddress, setIspHandoff, setLinkUp, setNatOn, setPortAcceptable, setPvid, setRadioChannel, setResolverRecord, setRouterIfaceVlan, setRouterPortCount, setStpOn, setUntaggedVlans, setWireless, setWirelessAp, startLink } from './state';
 import { renderInspector, renderLinks, renderTrace } from './render';
 import { COLD_TRACE_NOTICE, runTrace } from './trace';
 
@@ -1275,7 +1275,7 @@ describe('inspector wireless (mesh/client/ap) & radio channel (#183)', () => {
     const apWithCh = setRadioChannel(state, ap!, 'radio0', 36);
     const apHtml = renderInspector(select(apWithCh, ap!));
     expect(apHtml).toContain(
-      '<fieldset class="radio-config"><legend>Radio (radio0, 5 GHz)</legend><label>Channel <input type="number" min="1" step="1" data-action="radio-channel" data-radio="radio0" value="36"></label></fieldset>',
+      '<fieldset class="radio-config"><legend>Radio (radio0, 5 GHz)</legend><label>Channel <input type="number" min="1" step="1" data-action="radio-channel" data-radio="radio0" value="36"></label><button type="button" data-action="wireless-add" data-radio="radio0">Add SSID</button></fieldset>',
     );
     expect(apHtml).toContain('<fieldset class="ssid-map"><legend>SSID (wlan, ap)</legend>');
     expect(apHtml.indexOf('class="radio-config"')).toBeLessThan(apHtml.indexOf('class="ssid-map"'));
@@ -1337,6 +1337,105 @@ describe('inspector wireless (mesh/client/ap) & radio channel (#183)', () => {
     expect(html).toContain('<legend>SSID (fn&quot;&lt;a&gt;, mesh)</legend>');
     expect(html).toContain('data-fn="fn&quot;&lt;a&gt;"');
     expect(html).toContain('value="s&quot;&lt;b&gt;&amp;c"');
+    expect(html).not.toMatch(forbiddenRf);
+  });
+});
+
+describe('inspector multi-SSID add/remove controls (#185)', () => {
+  const forbiddenRf = /\b(interference|coverage|power|rssi|throughput|phyRate|airtime)\b/i;
+
+  it('shows Add SSID on access-point and extender, omits it on mesh-node and host, and gates Remove SSID on >= 2 ap SSIDs on that radio', () => {
+    let state = addPreset(initialState, 'access-point');
+    state = addPreset(state, 'extender');
+    state = addPreset(state, 'mesh-node');
+    state = addPreset(state, 'host');
+    const [ap, ext, mesh, host] = state.topology.devices.map((d) => d.id);
+
+    // access-point with 1 ap SSID: Add SSID present, Remove SSID absent
+    const ap1Html = renderInspector(select(state, ap!));
+    expect(ap1Html).toContain(
+      '<button type="button" data-action="wireless-add" data-radio="radio0">Add SSID</button></fieldset>',
+    );
+    expect(ap1Html).not.toContain('data-action="wireless-remove"');
+    expect(ap1Html).not.toMatch(forbiddenRf);
+
+    // extender with 1 ap SSID + 1 client SSID: Add SSID present, Remove SSID absent
+    const ext1Html = renderInspector(select(state, ext!));
+    expect(ext1Html).toContain(
+      '<button type="button" data-action="wireless-add" data-radio="radio0">Add SSID</button></fieldset>',
+    );
+    expect(ext1Html).not.toContain('data-action="wireless-remove"');
+    expect(ext1Html).not.toMatch(forbiddenRf);
+
+    // mesh-node and host: neither Add SSID nor Remove SSID
+    const meshHtml = renderInspector(select(state, mesh!));
+    expect(meshHtml).not.toContain('data-action="wireless-add"');
+    expect(meshHtml).not.toContain('data-action="wireless-remove"');
+    const hostHtml = renderInspector(select(state, host!));
+    expect(hostHtml).not.toContain('data-action="wireless-add"');
+    expect(hostHtml).not.toContain('data-action="wireless-remove"');
+
+    // Add a second ap SSID on access-point -> Remove SSID appears on both ap SSIDs
+    const ap2State = addWirelessAp(state, ap!);
+    const ap2Html = renderInspector(select(ap2State, ap!));
+    expect(ap2Html).toContain(
+      '<button type="button" data-action="wireless-remove" data-fn="wlan">Remove SSID</button></fieldset>',
+    );
+    expect(ap2Html).toContain(
+      '<button type="button" data-action="wireless-remove" data-fn="wlan2">Remove SSID</button></fieldset>',
+    );
+    expect(ap2Html).not.toMatch(forbiddenRf);
+
+    // Remove back down to 1 ap SSID -> Remove SSID disappears again
+    const apBackHtml = renderInspector(select(removeWirelessAp(ap2State, ap!, 'wlan2'), ap!));
+    expect(apBackHtml).not.toContain('data-action="wireless-remove"');
+
+    // Add a second ap SSID on extender -> Remove SSID appears on both ap SSIDs, NEVER on client wlan-sta
+    const ext2State = addWirelessAp(state, ext!);
+    const ext2Html = renderInspector(select(ext2State, ext!));
+    expect(ext2Html).toContain(
+      '<button type="button" data-action="wireless-remove" data-fn="wlan-ap">Remove SSID</button></fieldset>',
+    );
+    expect(ext2Html).toContain(
+      '<button type="button" data-action="wireless-remove" data-fn="wlan2">Remove SSID</button></fieldset>',
+    );
+    expect(ext2Html).not.toContain('data-fn="wlan-sta">Remove SSID');
+    expect(ext2Html).not.toMatch(forbiddenRf);
+  });
+
+  it('escapes hostile radio.id and fn.id on Add SSID and Remove SSID buttons', () => {
+    let state = addPreset(initialState, 'access-point');
+    const apId = state.topology.devices[0]!.id;
+    state = addWirelessAp(state, apId);
+    state = {
+      ...state,
+      topology: {
+        ...state.topology,
+        devices: state.topology.devices.map((d) =>
+          d.id === apId
+            ? {
+                ...d,
+                radios: [{ id: 'r"<0>', band: '5' as const }],
+                functions: d.functions.map((fn) =>
+                  fn.kind === 'wireless'
+                    ? { ...fn, id: fn.id === 'wlan' ? 'w"<1>' : 'w"<2>', radio: 'r"<0>' }
+                    : fn,
+                ),
+              }
+            : d,
+        ),
+      },
+    };
+    const html = renderInspector(select(state, apId));
+    expect(html).toContain(
+      '<button type="button" data-action="wireless-add" data-radio="r&quot;&lt;0&gt;">Add SSID</button></fieldset>',
+    );
+    expect(html).toContain(
+      '<button type="button" data-action="wireless-remove" data-fn="w&quot;&lt;1&gt;">Remove SSID</button></fieldset>',
+    );
+    expect(html).toContain(
+      '<button type="button" data-action="wireless-remove" data-fn="w&quot;&lt;2&gt;">Remove SSID</button></fieldset>',
+    );
     expect(html).not.toMatch(forbiddenRf);
   });
 });

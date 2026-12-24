@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { defaults, type DeviceId } from '../src/index';
 import {
   addPreset,
+  addWirelessAp,
   cancelLink,
   completeLink,
   freePorts,
@@ -10,6 +11,7 @@ import {
   placePreset,
   removeDevice,
   removeLink,
+  removeWirelessAp,
   setDhcpScope,
   setIspHandoff,
   setLinkUp,
@@ -1554,5 +1556,332 @@ describe('setWireless & setRadioChannel (#183)', () => {
     const badRadio = setRadioChannel(set36, apId, 'radio99', 44);
     expect(badRadio.notice).toBe('Radio not found');
     expect(badRadio.topology).toBe(set36.topology);
+  });
+});
+
+describe('AP multi-SSID addWirelessAp & removeWirelessAp (#185)', () => {
+  it('addWirelessAp adds wlan2/wifi2 (VLAN 20) and wlan3/wifi3 (VLAN 30) on access-point, preserves uplink trunk & wlan/wifi, and round-trips JSON', () => {
+    let state = addPreset(initialState, 'access-point');
+    const apId = state.topology.devices[0]!.id;
+
+    // Runtime guard: non-string radioId returns state unchanged
+    expect(addWirelessAp(state, apId, 123 as unknown as string)).toBe(state);
+
+    // Add second SSID (wlan2 / wifi2)
+    state = addWirelessAp(state, apId);
+    expect(state.notice).toBeNull();
+    let ap = state.topology.devices[0]!;
+    expect(ap.ports.map((p) => p.id)).toContain('wifi2');
+    expect(ap.ports.find((p) => p.id === 'wifi2')).toEqual({
+      id: 'wifi2',
+      mtu: defaults.portMtu,
+      ownedBy: 'wlan2',
+    });
+    expect(ap.functions.find((fn) => fn.id === 'wlan2')).toEqual({
+      kind: 'wireless',
+      id: 'wlan2',
+      radio: 'radio0',
+      mode: 'ap',
+      ssid: 'ssid-2',
+      vlan: 20,
+    });
+    expect(ap.internal).toContainEqual({ from: 'wlan2', to: 'br' });
+
+    const br2 = ap.functions.find((fn) => fn.kind === 'bridging');
+    expect(br2?.kind).toBe('bridging');
+    if (br2?.kind === 'bridging') {
+      const m2 = br2.members.find((m) => m.port === 'wifi2');
+      expect(m2).toBeDefined();
+      expect(m2?.mode).toBe('access');
+      expect(m2?.pvid).toBe(20);
+      expect([...(m2?.untaggedVlans ?? [])]).toEqual([20]);
+      expect([...(m2?.taggedVlans ?? [])]).toEqual([]);
+      // Uplink trunk and original wlan/wifi remain untouched (ADR 0008)
+      const up = br2.members.find((m) => m.port === 'up');
+      expect([...(up?.taggedVlans ?? [])]).toEqual([10]);
+      const wifi1 = br2.members.find((m) => m.port === 'wifi');
+      expect(wifi1?.pvid).toBe(10);
+    }
+
+    // Add third SSID (wlan3 / wifi3)
+    state = addWirelessAp(state, apId, 'radio0');
+    expect(state.notice).toBeNull();
+    ap = state.topology.devices[0]!;
+    expect(ap.functions.find((fn) => fn.id === 'wlan3')).toEqual({
+      kind: 'wireless',
+      id: 'wlan3',
+      radio: 'radio0',
+      mode: 'ap',
+      ssid: 'ssid-3',
+      vlan: 30,
+    });
+    expect(ap.ports.find((p) => p.id === 'wifi3')).toEqual({
+      id: 'wifi3',
+      mtu: defaults.portMtu,
+      ownedBy: 'wlan3',
+    });
+    expect(ap.internal).toContainEqual({ from: 'wlan3', to: 'br' });
+
+    const br3 = ap.functions.find((fn) => fn.kind === 'bridging');
+    if (br3?.kind === 'bridging') {
+      expect([...(br3.members.find((m) => m.port === 'up')?.taggedVlans ?? [])]).toEqual([10]);
+      expect(br3.members.find((m) => m.port === 'wifi3')?.pvid).toBe(30);
+    }
+
+    // JSON round-trip preserves all 3 wireless functions, ports, members, internal edges
+    const json = exportSandbox(state.topology, state.layout);
+    const reimported = importSandbox(json);
+    const rAp = reimported.topology.devices[0]!;
+    expect(rAp.functions.filter((fn) => fn.kind === 'wireless').map((fn) => fn.id)).toEqual([
+      'wlan',
+      'wlan2',
+      'wlan3',
+    ]);
+    expect(rAp.ports.filter((p) => p.id.startsWith('wifi')).map((p) => p.id)).toEqual([
+      'wifi',
+      'wifi2',
+      'wifi3',
+    ]);
+    expect(rAp.internal).toEqual([
+      { from: 'wlan', to: 'br' },
+      { from: 'wlan2', to: 'br' },
+      { from: 'wlan3', to: 'br' },
+    ]);
+  });
+
+  it('addWirelessAp avoids imported ID collisions, supports multi-radio chassis, and refuses non-AP or unbridged chassis', () => {
+    // Collision avoidance: wlan2 exists as a function and wifi3 exists as a port
+    let state = addPreset(initialState, 'access-point');
+    const apId = state.topology.devices[0]!.id;
+    state = {
+      ...state,
+      topology: {
+        ...state.topology,
+        devices: state.topology.devices.map((d) =>
+          d.id === apId
+            ? {
+                ...d,
+                ports: [...d.ports, { id: 'wifi3', mtu: defaults.portMtu, ownedBy: 'br' }],
+                functions: [
+                  ...d.functions,
+                  {
+                    kind: 'wireless' as const,
+                    id: 'wlan2',
+                    radio: 'radio0',
+                    mode: 'ap' as const,
+                    ssid: 'imported',
+                    vlan: 20,
+                  },
+                ],
+              }
+            : d,
+        ),
+      },
+    };
+    const collided = addWirelessAp(state, apId);
+    expect(collided.notice).toBeNull();
+    const cAp = collided.topology.devices[0]!;
+    // n=2 collides on wlan2, n=3 collides on wifi3 -> allocates n=4 (wlan4 / wifi4)
+    expect(cAp.functions.some((fn) => fn.id === 'wlan4')).toBe(true);
+    expect(cAp.ports.some((p) => p.id === 'wifi4' && p.ownedBy === 'wlan4')).toBe(true);
+
+    // Multi-radio imported chassis: radio0 -> br0 (ap), radio1 -> br1 (ap), radio2 -> br2 (mesh only)
+    let multi = addPreset(initialState, 'access-point');
+    const mId = multi.topology.devices[0]!.id;
+    multi = {
+      ...multi,
+      topology: {
+        ...multi.topology,
+        devices: multi.topology.devices.map((d) =>
+          d.id === mId
+            ? {
+                ...d,
+                radios: [
+                  { id: 'radio0', band: '5' as const },
+                  { id: 'radio1', band: '2.4' as const },
+                  { id: 'radio2', band: '6' as const },
+                ],
+                ports: [
+                  ...d.ports,
+                  { id: 'wifi-r1', mtu: defaults.portMtu, ownedBy: 'wlan-r1' },
+                  { id: 'wifi-m', mtu: defaults.portMtu, ownedBy: 'wlan-m' },
+                ],
+                functions: [
+                  ...d.functions,
+                  {
+                    kind: 'wireless' as const,
+                    id: 'wlan-r1',
+                    radio: 'radio1',
+                    mode: 'ap' as const,
+                    ssid: 'r1-main',
+                    vlan: 10,
+                  },
+                  {
+                    kind: 'bridging' as const,
+                    id: 'br1',
+                    vlanAware: true,
+                    members: [
+                      {
+                        port: 'wifi-r1',
+                        mode: 'access' as const,
+                        pvid: 10,
+                        taggedVlans: new Set<number>(),
+                        untaggedVlans: new Set([10]),
+                        acceptableFrameTypes: defaults.acceptableFrameTypes,
+                        ingressFiltering: defaults.ingressFiltering,
+                      },
+                    ],
+                    fdb: new Map(),
+                  },
+                  {
+                    kind: 'wireless' as const,
+                    id: 'wlan-m',
+                    radio: 'radio2',
+                    mode: 'mesh' as const,
+                    ssid: 'backhaul',
+                    vlan: 10,
+                  },
+                ],
+                internal: [
+                  ...d.internal,
+                  { from: 'wlan-r1', to: 'br1' },
+                  { from: 'wlan-m', to: 'br1' },
+                ],
+              }
+            : d,
+        ),
+      },
+    };
+
+    // Targeting radio1 attaches to br1, not br
+    const addedR1 = addWirelessAp(multi, mId, 'radio1');
+    expect(addedR1.notice).toBeNull();
+    const mDev = addedR1.topology.devices[0]!;
+    const addedFn = mDev.functions.find((fn) => fn.id === 'wlan2');
+    expect(addedFn?.kind === 'wireless' ? addedFn.radio : '').toBe('radio1');
+    expect(mDev.internal).toContainEqual({ from: 'wlan2', to: 'br1' });
+    const br1 = mDev.functions.find((fn) => fn.id === 'br1');
+    expect(br1?.kind === 'bridging' && br1.members.some((m) => m.port === 'wifi2')).toBe(true);
+    const br0 = mDev.functions.find((fn) => fn.id === 'br');
+    expect(br0?.kind === 'bridging' && br0.members.some((m) => m.port === 'wifi2')).toBe(false);
+
+    // Targeting mesh-only radio2 refuses without mutating radio0 or topology
+    const meshOnlyRefuse = addWirelessAp(multi, mId, 'radio2');
+    expect(meshOnlyRefuse.notice).toBe('Adding an SSID requires a bridged AP radio');
+    expect(meshOnlyRefuse.topology).toBe(multi.topology);
+
+    // Refusals: mesh-node, host, unknown deviceId, unknown radioId, unbridged AP
+    const meshState = addPreset(initialState, 'mesh-node');
+    const meshId = meshState.topology.devices[0]!.id;
+    const meshRefuse = addWirelessAp(meshState, meshId);
+    expect(meshRefuse.notice).toBe('Adding an SSID requires a bridged AP radio');
+    expect(meshRefuse.topology).toBe(meshState.topology);
+
+    const hostState = addPreset(initialState, 'host');
+    const hostId = hostState.topology.devices[0]!.id;
+    const hostRefuse = addWirelessAp(hostState, hostId);
+    expect(hostRefuse.notice).toBe('Adding an SSID requires a bridged AP radio');
+    expect(hostRefuse.topology).toBe(hostState.topology);
+
+    const unknownDev = addWirelessAp(multi, 'no-such-device');
+    expect(unknownDev.notice).toBe('Adding an SSID requires a bridged AP radio');
+    expect(unknownDev.topology).toBe(multi.topology);
+
+    const unknownRadio = addWirelessAp(multi, mId, 'radio99');
+    expect(unknownRadio.notice).toBe('Adding an SSID requires a bridged AP radio');
+    expect(unknownRadio.topology).toBe(multi.topology);
+
+    const unbridgedAp: EditorState = {
+      ...state,
+      topology: {
+        ...state.topology,
+        devices: state.topology.devices.map((d) => ({
+          ...d,
+          functions: d.functions.filter((fn) => fn.kind !== 'bridging'),
+        })),
+      },
+    };
+    const unbridgedRefuse = addWirelessAp(unbridgedAp, apId);
+    expect(unbridgedRefuse.notice).toBe('Adding an SSID requires a bridged AP radio');
+    expect(unbridgedRefuse.topology).toBe(unbridgedAp.topology);
+  });
+
+  it('removeWirelessAp enforces guards (last AP, non-AP, pendingLink, active link) and cleanly removes either wlan2 or original wlan', () => {
+    let state = placePreset(initialState, 'access-point', { x: 100, y: 120 });
+    state = addPreset(state, 'host');
+    state = addPreset(state, 'extender');
+    state = addPreset(state, 'mesh-node');
+    const [apId, hostId, extId, meshId] = state.topology.devices.map((d) => d.id);
+
+    // Runtime guard: non-string fnId returns state unchanged
+    expect(removeWirelessAp(state, apId!, 42 as unknown as string)).toBe(state);
+
+    // Refuse when only 1 AP SSID remains on radio0
+    const lastApRefuse = removeWirelessAp(state, apId!, 'wlan');
+    expect(lastApRefuse.notice).toBe('At least one AP SSID must remain on the radio');
+    expect(lastApRefuse.topology).toBe(state.topology);
+
+    // Refuse mesh, client, non-wireless, unknown fnId
+    for (const [dev, fn] of [
+      [meshId!, 'wlan'],
+      [extId!, 'wlan-sta'],
+      [apId!, 'br'],
+      [apId!, 'no-such-fn'],
+      ['no-such-dev', 'wlan'],
+    ] as const) {
+      const res = removeWirelessAp(state, dev, fn);
+      expect(res.notice).toBe('Only an AP wireless function can be removed');
+      expect(res.topology).toBe(state.topology);
+    }
+
+    // Add wlan2 / wifi2
+    state = addWirelessAp(state, apId!);
+    const seqBefore = state.seq;
+    const layoutBefore = state.layout;
+    const selectedBefore = state.selected;
+
+    // Refuse when wifi2 has pendingLink
+    const pendingState = startLink(state, apId!, 'wifi2');
+    const pendingRefuse = removeWirelessAp(pendingState, apId!, 'wlan2');
+    expect(pendingRefuse.notice).toBe('Port wifi2 is waiting for a link - cancel it first');
+    expect(pendingRefuse.topology).toBe(pendingState.topology);
+
+    // Refuse when wifi2 has an active link
+    const linkedState = completeLink(pendingState, hostId!, '1');
+    const linkId = linkedState.topology.links[0]!.id;
+    const linkedRefuse = removeWirelessAp(linkedState, apId!, 'wlan2');
+    expect(linkedRefuse.notice).toBe('Port wifi2 has links - unlink them first');
+    expect(linkedRefuse.topology).toBe(linkedState.topology);
+
+    // After removeLink, cleanly removes wlan2, wifi2, bridge member, and internal edge
+    const unlinked = removeLink(linkedState, linkId);
+    const removed2 = removeWirelessAp(unlinked, apId!, 'wlan2');
+    expect(removed2.notice).toBeNull();
+    const apAfter2 = removed2.topology.devices[0]!;
+    expect(apAfter2.functions.some((fn) => fn.id === 'wlan2')).toBe(false);
+    expect(apAfter2.functions.some((fn) => fn.id === 'wlan')).toBe(true);
+    expect(apAfter2.ports.some((p) => p.id === 'wifi2')).toBe(false);
+    expect(apAfter2.ports.some((p) => p.id === 'wifi')).toBe(true);
+    const brAfter2 = apAfter2.functions.find((fn) => fn.kind === 'bridging');
+    expect(brAfter2?.kind === 'bridging' && brAfter2.members.some((m) => m.port === 'wifi2')).toBe(false);
+    expect(brAfter2?.kind === 'bridging' && brAfter2.members.some((m) => m.port === 'wifi')).toBe(true);
+    expect(apAfter2.internal).toEqual([{ from: 'wlan', to: 'br' }]);
+    expect(removed2.layout).toBe(unlinked.layout);
+    expect(removed2.selected).toBe(unlinked.selected);
+    expect(removed2.seq).toBe(unlinked.seq);
+    expect(seqBefore).toBeGreaterThan(0);
+    expect(layoutBefore).toBeDefined();
+    expect(selectedBefore).toBeDefined();
+
+    // Removing the original 'wlan' succeeds when 'wlan2' is still on radio0 and 'wifi' is uncabled
+    const withTwo = addWirelessAp(removed2, apId!);
+    const removedOrig = removeWirelessAp(withTwo, apId!, 'wlan');
+    expect(removedOrig.notice).toBeNull();
+    const apAfterOrig = removedOrig.topology.devices[0]!;
+    expect(apAfterOrig.functions.some((fn) => fn.id === 'wlan')).toBe(false);
+    expect(apAfterOrig.functions.some((fn) => fn.id === 'wlan2')).toBe(true);
+    expect(apAfterOrig.ports.some((p) => p.id === 'wifi')).toBe(false);
+    expect(apAfterOrig.ports.some((p) => p.id === 'wifi2')).toBe(true);
+    expect(apAfterOrig.internal).toEqual([{ from: 'wlan2', to: 'br' }]);
   });
 });

@@ -22,11 +22,13 @@ import {
   addFirewallRule,
   addPreset,
   addResolverRecord,
+  addWirelessAp,
   cancelLink,
   completeLink,
   initialState,
   loadTopology,
   removeResolverRecord,
+  removeWirelessAp,
   select,
   setDhcpScope,
   setHostAddress,
@@ -652,6 +654,18 @@ function onClick(event: MouseEvent): void {
       const record = target.dataset.record;
       if (device && record !== undefined) {
         state = removeResolverRecord(state, device, Number(record));
+      }
+      break;
+    }
+    case 'wireless-add': {
+      const radio = target.dataset.radio;
+      if (device) state = addWirelessAp(state, device, radio);
+      break;
+    }
+    case 'wireless-remove': {
+      const fn = target.dataset.fn;
+      if (device && fn !== undefined) {
+        state = removeWirelessAp(state, device, fn);
       }
       break;
     }

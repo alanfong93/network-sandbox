@@ -147,7 +147,9 @@ toggling STP on or off via `setStpOn` on any VLAN-aware bridging chassis so
 redundant links reproduce catalogue row 16 `mac-flap` when STP is off and
 restore loop blocking when re-enabled, editing wireless SSID and VLAN across
 `ap`, `client`, and `mesh` functions via `setWireless` so mesh nodes reproduce
-catalogue row 20 `ssid-untagged`, and setting or clearing `Radio.channel`
+catalogue row 20 `ssid-untagged`, adding or removing additional `ap` SSIDs
+sharing a bridged AP radio via `addWirelessAp` / `removeWirelessAp` (with
+matching access bridge ports and internal edges), and setting or clearing `Radio.channel`
 config via `setRadioChannel` per ADR 0025), send, read
 sentences, export — **Export file** writes the keep-file, credentials
 included; **Export share copy** writes the same envelope without them,
@@ -181,7 +183,7 @@ flowchart TD
     UL --> SE
     SL --> LU[Set down or Set up a link via setLinkUp<br>marks cable down on canvas]
     LU --> SE
-    CL --> IN[Inspector: PVID, WAN VLAN,<br>STP on/off, ISP check, wireless SSID/VLAN,<br>Radio.channel, firewall]
+    CL --> IN[Inspector: PVID, WAN VLAN,<br>STP on/off, ISP check, wireless SSID/VLAN,<br>add/remove AP SSIDs, Radio.channel, firewall]
     IN --> SE
     SE --> SD[Send: createRunContext<br>runFlow on the topology]
     SD --> HO[Hops, STP warning,<br>cold-trace notice]
