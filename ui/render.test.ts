@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addPreset, addFirewallRule, addResolverRecord, completeLink, initialState, removeLink, removeResolverRecord, select, setHostAddress, setIspHandoff, setLinkUp, setNatOn, setPortAcceptable, setPvid, setResolverRecord, setRouterIfaceVlan, setRouterPortCount, setUntaggedVlans, setWirelessAp, startLink } from './state';
+import { addPreset, addFirewallRule, addResolverRecord, completeLink, initialState, removeLink, removeResolverRecord, select, setHostAddress, setIspHandoff, setLinkUp, setNatOn, setPortAcceptable, setPvid, setResolverRecord, setRouterIfaceVlan, setRouterPortCount, setStpOn, setUntaggedVlans, setWirelessAp, startLink } from './state';
 import { renderInspector, renderLinks, renderTrace } from './render';
 import { COLD_TRACE_NOTICE, runTrace } from './trace';
 
@@ -1193,5 +1193,70 @@ describe('renderLinks & inspector set-link-up (#178)', () => {
     expect(downHtml).toContain(
       `<button type="button" data-action="set-link-up" data-link="l-self" data-link-index="0" data-link-up="true">Set up (1 &mdash; ${sw}:2, down)</button>`,
     );
+  });
+});
+
+describe('inspector STP toggle (#181)', () => {
+  it('managed switch renders checked stp-on and stp-priority, hides stp-priority when off, and restores both when on', () => {
+    let state = addPreset(initialState, 'switch');
+    const sw = state.topology.devices[0]!.id;
+
+    const onHtml = renderInspector(select(state, sw));
+    expect(onHtml).toContain('<label>STP <input type="checkbox" data-action="stp-on" checked></label>');
+    expect(onHtml).toContain('data-action="stp-priority"');
+
+    const offState = setStpOn(state, sw, false);
+    const offHtml = renderInspector(select(offState, sw));
+    expect(offHtml).toContain('<label>STP <input type="checkbox" data-action="stp-on"></label>');
+    expect(offHtml).not.toContain('data-action="stp-priority"');
+
+    const restoredState = setStpOn(offState, sw, true);
+    const restoredHtml = renderInspector(select(restoredState, sw));
+    expect(restoredHtml).toContain('<label>STP <input type="checkbox" data-action="stp-on" checked></label>');
+    expect(restoredHtml).toContain('data-action="stp-priority"');
+  });
+
+  it('unmanaged switch and host render neither stp-on nor stp-priority', () => {
+    let state = addPreset(initialState, 'unmanaged-switch');
+    state = addPreset(state, 'host');
+    const [unm, host] = state.topology.devices.map((d) => d.id);
+
+    const unmHtml = renderInspector(select(state, unm!));
+    expect(unmHtml).not.toContain('data-action="stp-on"');
+    expect(unmHtml).not.toContain('data-action="stp-priority"');
+
+    const hostHtml = renderInspector(select(state, host!));
+    expect(hostHtml).not.toContain('data-action="stp-on"');
+    expect(hostHtml).not.toContain('data-action="stp-priority"');
+
+    // Capability-only visibility: even a malformed chassis with an stp function
+    // but no VLAN-aware bridge renders neither stp-on nor stp-priority.
+    const malformedState = {
+      ...state,
+      topology: {
+        ...state.topology,
+        devices: state.topology.devices.map((d) =>
+          d.id === unm
+            ? {
+                ...d,
+                functions: [
+                  ...d.functions,
+                  {
+                    kind: 'stp' as const,
+                    id: 'stp',
+                    bridge: 'br',
+                    priority: 32768,
+                    baseMac: '02:00:00:00:99:00',
+                    state: new Map(),
+                  },
+                ],
+              }
+            : d,
+        ),
+      },
+    };
+    const malformedHtml = renderInspector(select(malformedState, unm!));
+    expect(malformedHtml).not.toContain('data-action="stp-on"');
+    expect(malformedHtml).not.toContain('data-action="stp-priority"');
   });
 });

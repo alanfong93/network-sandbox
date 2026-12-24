@@ -192,9 +192,13 @@ destination input and renders request hops only (the flood path and the
 OFFERs; walk observations labelled by phase and the flow-level ones) — and renders the engine's
 own sentences — hops
 from the walk, observations and the ADR 0011 warning through `format()` — plus
-the cold-trace notice (ADR 0010) and the no-timers notice. An stp-function
-chassis renders an STP priority control (function presence, never preset id —
-the unmanaged switch stays bare); every bridge-member port renders its
+the cold-trace notice (ADR 0010) and the no-timers notice. A chassis with a
+VLAN-aware bridging function renders an STP on/off checkbox (`setStpOn`) and,
+while an `stp` function is present, an STP priority control (capability
+presence, never preset id — the unmanaged switch has no VLAN-aware bridge and
+stays bare; unchecking STP removes only the `stp` function so redundant links
+loop and surface catalogue row 16 `mac-flap`, and re-checking restores it with
+a unique function id and `baseMac`); every bridge-member port renders its
 Acceptable frame types admission rule — the one admission control the engine
 enforces even on a VLAN-blind bridge — and a VLAN-aware member port adds the
 Ingress filtering flag, because one control edits one 802.1Q mechanism
