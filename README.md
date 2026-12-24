@@ -95,9 +95,9 @@ Palette labels come from `ui/presets.ts`. **Engine** means the TypeScript librar
 | Unmanaged switch | yes | palette; VLAN membership controls hidden | |
 | Router (routing, NAT, DHCP, firewall) | yes | palette; LAN/WAN jack counts, iface VLAN, NAT on/off, inter-VLAN firewall, dhcp-server | |
 | L3 switch | yes | palette; SVI VLAN is not an independent inspector control | |
-| Access point (SSID → VLAN) | yes | palette; SSID, VLAN | |
-| Extender (ap+client on one radio) | yes | palette | |
-| Mesh node | yes | palette | |
+| Access point (SSID → VLAN) | yes | palette; SSID, VLAN, Radio.channel | |
+| Extender (ap+client on one radio) | yes | palette; ap + client SSID, VLAN, Radio.channel | |
+| Mesh node | yes | palette; mesh SSID, VLAN, Radio.channel | |
 | ISP modem (PPPoE / tagged WAN) | yes | palette | |
 | Standalone DHCP server | yes | palette | |
 | DNS server (resolver table) | yes | palette | |
@@ -105,7 +105,7 @@ Palette labels come from `ui/presets.ts`. **Engine** means the TypeScript librar
 | Canvas drop / port-click cable / drag, hop replay | — | yes | |
 | Sandbox JSON import/export | yes | Export file / Import | |
 | Profile document + registry | yes (`fromProfileJson`) | no picker | vendor/ISP content, UI picker |
-| Radio coverage | estimate seam + `Radio.channel` only | channel is config | coverage UI |
+| Radio coverage | estimate seam + `Radio.channel` only | `Radio.channel` in inspector (config only) | coverage UI |
 | Optional AI review | — (not engine; [ADR 0033](docs/adr/0033-ai-advice-sits-beside-the-engine.md)) | Load config, Review, confirm, chat | |
 | Share-safe export | yes (`toJson` omit-mode) | "Export share copy" — no credentials, `sharing` marker, import warns once ([ADR 0034](docs/adr/0034-share-safe-export-omits-credentials.md)) | |
 

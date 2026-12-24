@@ -99,10 +99,82 @@ export function setIspHandoff(
 }
 
 /**
+ * One wireless function (`ap`, `client`, or `mesh`): SSID string and/or VLAN id (#183).
+ * A VLAN write also updates the matching bridge member on every port this
+ * function owns, so the SSID mapping and access-port composition cannot
+ * desync. Unrelated BridgePort properties and non-owned bridge ports (such
+ * as an AP uplink trunk) stay untouched.
+ */
+export function setWireless(
+  state: EditorState,
+  deviceId: DeviceId,
+  fnId: string,
+  patch: { ssid?: string; vlan?: VlanId },
+): EditorState {
+  const ssidValid =
+    patch.ssid === undefined ||
+    (typeof patch.ssid === 'string' && patch.ssid.trim() !== '');
+  const vlanValid =
+    patch.vlan === undefined ||
+    (Number.isInteger(patch.vlan) && patch.vlan >= 1 && patch.vlan <= 4094);
+  if (!ssidValid) {
+    return { ...state, notice: 'SSID invalid' };
+  }
+  if (!vlanValid) {
+    return { ...state, notice: 'SSID VLAN invalid' };
+  }
+  const chassis = deviceOf(state.topology, deviceId);
+  const fn = chassis?.functions.find((item) => item.id === fnId);
+  if (!chassis || !fn || fn.kind !== 'wireless') {
+    return { ...state, notice: 'SSID mapping requires a wireless function' };
+  }
+  const nextSsid = patch.ssid !== undefined ? patch.ssid.trim() : fn.ssid;
+  const nextVlan = patch.vlan !== undefined ? patch.vlan : fn.vlan;
+  const membersSynced =
+    patch.vlan === undefined ||
+    chassis.ports
+      .filter((port) => port.ownedBy === fnId)
+      .every((port) => {
+        const member = bridgeMemberOf(chassis, port.id);
+        return (
+          member === undefined ||
+          (member.pvid === patch.vlan &&
+            member.untaggedVlans.size === 1 &&
+            member.untaggedVlans.has(patch.vlan))
+        );
+      });
+  if (nextSsid === fn.ssid && nextVlan === fn.vlan && membersSynced) {
+    return state.notice === null ? state : { ...state, notice: null };
+  }
+  let next = withChassis(state, deviceId, (box) => ({
+    ...box,
+    functions: box.functions.map((item) => {
+      if (item.id !== fnId || item.kind !== 'wireless') return item;
+      const updated = { ...item };
+      if (patch.ssid !== undefined) updated.ssid = nextSsid;
+      if (patch.vlan !== undefined) updated.vlan = patch.vlan;
+      return updated;
+    }),
+  }));
+  if (patch.vlan !== undefined) {
+    const vlan = patch.vlan;
+    const box = deviceOf(next.topology, deviceId);
+    for (const port of box?.ports ?? []) {
+      if (port.ownedBy !== fnId) continue;
+      next = withMember(next, deviceId, port.id, (member) => ({
+        ...member,
+        pvid: vlan,
+        untaggedVlans: new Set([vlan]),
+      }));
+    }
+  }
+  return { ...next, notice: null };
+}
+
+/**
  * One AP-mode wireless function: SSID string and/or VLAN id (#152).
- * A VLAN write also updates the matching bridge member on ports this
- * function owns, so the SSID mapping and the access-port composition
- * cannot desync. The uplink trunk is not that member.
+ * Retained for backwards compatibility with AP-only callers; validates
+ * AP mode and delegates to `setWireless`.
  */
 export function setWirelessAp(
   state: EditorState,
@@ -127,29 +199,47 @@ export function setWirelessAp(
   if (!fn || fn.kind !== 'wireless' || fn.mode !== 'ap') {
     return { ...state, notice: 'SSID mapping is an AP wireless function' };
   }
-  let next = withChassis(state, deviceId, (box) => ({
-    ...box,
-    functions: box.functions.map((item) => {
-      if (item.id !== fnId || item.kind !== 'wireless') return item;
-      const updated = { ...item };
-      if (patch.ssid !== undefined) updated.ssid = patch.ssid.trim();
-      if (patch.vlan !== undefined) updated.vlan = patch.vlan;
-      return updated;
-    }),
-  }));
-  if (patch.vlan !== undefined) {
-    const vlan = patch.vlan;
-    const box = deviceOf(next.topology, deviceId);
-    for (const port of box?.ports ?? []) {
-      if (port.ownedBy !== fnId) continue;
-      next = withMember(next, deviceId, port.id, (member) => ({
-        ...member,
-        pvid: vlan,
-        untaggedVlans: new Set([vlan]),
-      }));
-    }
+  return setWireless(state, deviceId, fnId, patch);
+}
+
+/**
+ * Set or clear a radio's configured channel (#183, ADR 0025).
+ * Channel is configuration only, not an RF/coverage claim.
+ * Passing `undefined` omits the `channel` key from the `Radio` object.
+ */
+export function setRadioChannel(
+  state: EditorState,
+  deviceId: DeviceId,
+  radioId: string,
+  channel: number | undefined,
+): EditorState {
+  const valid =
+    channel === undefined ||
+    (typeof channel === 'number' && Number.isSafeInteger(channel) && channel >= 1);
+  if (!valid) {
+    return { ...state, notice: 'Radio channel must be a positive integer' };
   }
-  return { ...next, notice: null };
+  const chassis = deviceOf(state.topology, deviceId);
+  const radio = chassis?.radios.find((item) => item.id === radioId);
+  if (!chassis || !radio) {
+    return { ...state, notice: 'Radio not found' };
+  }
+  if (radio.channel === channel) {
+    return state.notice === null ? state : { ...state, notice: null };
+  }
+  return {
+    ...withChassis(state, deviceId, (box) => ({
+      ...box,
+      radios: box.radios.map((item) => {
+        if (item.id !== radioId) return item;
+        if (channel === undefined) {
+          return { id: item.id, band: item.band };
+        }
+        return { ...item, channel };
+      }),
+    })),
+    notice: null,
+  };
 }
 
 /**

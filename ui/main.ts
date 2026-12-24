@@ -37,6 +37,7 @@ import {
   setPortIngressFiltering,
   setPortMode,
   setPvid,
+  setRadioChannel,
   setResolverRecord,
   setRouterIfaceVlan,
   setRouterPortCount,
@@ -47,7 +48,7 @@ import {
   removeFirewallRule,
   setFirewallRule,
   setUntaggedVlans,
-  setWirelessAp,
+  setWireless,
   startLink,
   placePreset,
   portOccupied,
@@ -829,14 +830,27 @@ function onChange(event: Event): void {
     }
     case 'wireless-ssid': {
       const fn = input.dataset.fn;
-      if (fn) state = setWirelessAp(state, device, fn, { ssid: input.value });
+      if (fn !== undefined) state = setWireless(state, device, fn, { ssid: input.value });
       break;
     }
     case 'wireless-vlan': {
       const fn = input.dataset.fn;
       const raw = input.value.trim();
-      if (fn && raw !== '') {
-        state = setWirelessAp(state, device, fn, { vlan: Number(raw) });
+      if (fn !== undefined && raw !== '') {
+        state = setWireless(state, device, fn, { vlan: Number(raw) });
+      }
+      break;
+    }
+    case 'radio-channel': {
+      const radio = input.dataset.radio;
+      if (radio !== undefined) {
+        const raw = input.value.trim();
+        state = setRadioChannel(
+          state,
+          device,
+          radio,
+          raw === '' ? undefined : Number(raw),
+        );
       }
       break;
     }

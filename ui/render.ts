@@ -283,10 +283,19 @@ export function renderInspector(state: EditorState): string {
         `<input type="number" data-action="isp-vlan-tag" value="${isp.vlanTag ?? ''}"></label>`,
     );
   }
-  for (const fn of chassis.functions) {
-    if (fn.kind !== 'wireless' || fn.mode !== 'ap') continue;
+  for (const radio of chassis.radios) {
     parts.push(
-      `<fieldset class="ssid-map"><legend>SSID (${esc(fn.id)})</legend>` +
+      `<fieldset class="radio-config"><legend>Radio (${esc(radio.id)}, ${esc(radio.band)} GHz)</legend>` +
+        `<label>Channel ` +
+        `<input type="number" min="1" step="1" data-action="radio-channel" data-radio="${esc(radio.id)}" ` +
+        `value="${radio.channel ?? ''}"></label>` +
+        `</fieldset>`,
+    );
+  }
+  for (const fn of chassis.functions) {
+    if (fn.kind !== 'wireless') continue;
+    parts.push(
+      `<fieldset class="ssid-map"><legend>SSID (${esc(fn.id)}, ${esc(fn.mode)})</legend>` +
         `<label>SSID ` +
         `<input type="text" data-action="wireless-ssid" data-fn="${esc(fn.id)}" ` +
         `value="${esc(fn.ssid)}"></label>` +
